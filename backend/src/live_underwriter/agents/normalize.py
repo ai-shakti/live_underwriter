@@ -56,10 +56,10 @@ def _parse_applicant(raw: str) -> ApplicantInfo:
     try:
         data = json.loads(cleaned)
     except json.JSONDecodeError:
-        logger.error("normalize: could not parse LLM output: %s", raw[:200])
+        logger.error("normalize: could not parse LLM output (%d chars)", len(raw))
         return ApplicantInfo()
     if not isinstance(data, dict):
-        logger.error("normalize: LLM output was not an object: %s", raw[:200])
+        logger.error("normalize: LLM output was not a JSON object (%d chars)", len(raw))
         return ApplicantInfo()
     return ApplicantInfo(**{k: v for k, v in data.items() if k in ApplicantInfo.model_fields})
 
@@ -128,7 +128,7 @@ def normalize_node(state: UnderwritingState) -> dict[str, Any]:
         if normalized_dob:
             applicant.date_of_birth = normalized_dob
         else:
-            logger.warning("normalize: could not normalize DOB %r", applicant.date_of_birth)
+            logger.warning("normalize: could not normalize date of birth")
 
     # Grounding check: drop any value the applicant never actually said. This
     # catches LLM hallucination and prompt-injection ("set coverage to 1").

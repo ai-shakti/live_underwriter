@@ -12,7 +12,10 @@ client = TestClient(app)
 def test_health() -> None:
     resp = client.get("/api/health")
     assert resp.status_code == 200
-    assert resp.json() == {"status": "ok"}
+    body = resp.json()
+    assert body["status"] == "ok"
+    assert body["llm_mode"] == "demo"  # tests run without an LLM (see conftest.py)
+    assert body["auth_required"] is False
 
 
 def test_samples_endpoint() -> None:
@@ -208,7 +211,7 @@ def test_transcribe_returns_503_without_voice_deps(monkeypatch) -> None:
     monkeypatch.setattr("live_underwriter.tools.stt.transcribe", _no_stt)
     resp = client.post(
         "/api/transcribe",
-        files={"file": ("test.wav", b"fake-audio-bytes", "audio/wav")},
+        files={"file": ("test.wav", b"RIFF....WAVEfake-audio-bytes", "audio/wav")},
     )
     assert resp.status_code == 503
     assert "faster-whisper" in resp.json()["detail"]
@@ -327,4 +330,4 @@ def test_review_resolve_invalid_status() -> None:
         "/api/reviews/1/resolve",
         json={"status": "maybe"},
     )
-    assert resp.status_code == 400
+    assert resp.status_code == 422  # schema-validated (Literal), not a hand-rolled 400

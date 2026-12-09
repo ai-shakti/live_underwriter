@@ -53,5 +53,5 @@ def borrower_intake_node(state: CollectionsState) -> dict[str, Any]:
         logger.error("collections: could not parse borrower data")
         borrower = BorrowerInfo()
 
-    logger.info("collections: extracted borrower %s", borrower.full_name)
+    logger.info("collections: extracted borrower data")
     return {"borrower": borrower, "stage": "intake"}
