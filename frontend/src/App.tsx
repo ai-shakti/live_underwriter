@@ -54,9 +54,11 @@ export default function App() {
   /** Any 401 means the key is missing/wrong: forget it and ask again. */
   function handleAuthError(e: unknown): boolean {
     if (e instanceof AuthError) {
+      // Only complain when a key was actually rejected; on first load there is none yet.
+      const hadKey = apiKey.get() !== "";
       apiKey.clear();
       setNeedsKey(true);
-      setError("Enter a valid API key to continue.");
+      setError(hadKey ? "That API key was not accepted. Enter a valid key to continue." : null);
       return true;
     }
     return false;
