@@ -13,6 +13,7 @@ Tables:
 
 from __future__ import annotations
 
+import os
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -22,7 +23,8 @@ from live_underwriter.logging_conf import get_logger
 logger = get_logger(__name__)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_DB_PATH = PROJECT_ROOT / "data" / "underwriting.db"
+# ``UNDERWRITING_DB_PATH`` lets containers mount a volume and keeps tests off real data.
+DEFAULT_DB_PATH = Path(os.getenv("UNDERWRITING_DB_PATH") or PROJECT_ROOT / "data" / "underwriting.db")
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS policies (
@@ -98,6 +100,10 @@ class UnderwritingDB:
 
     def _init_schema(self) -> None:
         self._conn.executescript(_SCHEMA)
+        # Lightweight migration: record WHO resolved a review (accountability).
+        cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(reviews)")}
+        if "reviewed_by" not in cols:
+            self._conn.execute("ALTER TABLE reviews ADD COLUMN reviewed_by TEXT")
         self._conn.commit()
 
     # ---- policies ----
@@ -203,15 +209,21 @@ class UnderwritingDB:
         ).fetchall()
         return [dict(r) for r in rows]
 
-    def resolve_review(self, review_id: int, status: str, reviewer_note: str | None = None) -> bool:
-        """Approve or decline a review. Returns True if updated."""
+    def resolve_review(
+        self,
+        review_id: int,
+        status: str,
+        reviewer_note: str | None = None,
+        reviewed_by: str | None = None,
+    ) -> bool:
+        """Approve or decline a review, recording who did it. Returns True if updated."""
         cur = self._conn.execute(
             """
             UPDATE reviews
-            SET status = ?, reviewer_note = ?, reviewed_at = datetime('now')
+            SET status = ?, reviewer_note = ?, reviewed_by = ?, reviewed_at = datetime('now')
             WHERE id = ? AND status = 'pending'
             """,
-            (status, reviewer_note, review_id),
+            (status, reviewer_note, reviewed_by, review_id),
         )
         self._conn.commit()
         return cur.rowcount > 0

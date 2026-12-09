@@ -50,6 +50,13 @@ def setup_logging(level: int = logging.INFO, log_file: Path | None = None, force
     file_handler.setLevel(logging.DEBUG)
     file_handler.setFormatter(formatter)
 
+    # Mask emails / phone numbers / SSNs in every record before any handler sees it.
+    from live_underwriter.security import PIIMaskingFilter
+
+    pii_filter = PIIMaskingFilter()
+    console.addFilter(pii_filter)
+    file_handler.addFilter(pii_filter)
+
     root = logging.getLogger()
     root.setLevel(logging.DEBUG)
     # Replace any existing handlers so reconfiguration takes effect.

@@ -7,6 +7,9 @@ import {
   resolveReview,
   fetchSamples,
   uploadDocument,
+  apiKey,
+  AuthError,
+  type HealthInfo,
 } from "./api";
 import { useRecorder } from "./useRecorder";
 import type { Review, SampleApplicant, UnderwriteResponse, UploadedDoc } from "./types";
@@ -42,10 +45,51 @@ export default function App() {
   const [reviews, setReviews] = useState<Review[]>([]);
   const [uploadedDocs, setUploadedDocs] = useState<UploadedDoc[]>([]);
   const [uploading, setUploading] = useState(false);
+  const [info, setInfo] = useState<HealthInfo | null>(null);
+  const [needsKey, setNeedsKey] = useState(false);
+  const [keyInput, setKeyInput] = useState("");
+  const [session, setSession] = useState(0); // bumps after a key is saved -> reload data
   const recorder = useRecorder();
 
-  // Load sample applicants on mount.
+  /** Any 401 means the key is missing/wrong: forget it and ask again. */
+  function handleAuthError(e: unknown): boolean {
+    if (e instanceof AuthError) {
+      // Only complain when a key was actually rejected; on first load there is none yet.
+      const hadKey = apiKey.get() !== "";
+      apiKey.clear();
+      setNeedsKey(true);
+      setError(hadKey ? "That API key was not accepted. Enter a valid key to continue." : null);
+      return true;
+    }
+    return false;
+  }
+
+  // Ask the (public) health endpoint whether this server requires a key.
   useEffect(() => {
+    (async () => {
+      try {
+        const h = await health();
+        setInfo(h);
+        setBackendUp(true);
+        setNeedsKey(h.auth_required && !apiKey.get());
+      } catch {
+        setBackendUp(false);
+      }
+    })();
+  }, []);
+
+  function saveKey() {
+    if (keyInput.trim().length === 0) return;
+    apiKey.set(keyInput);
+    setKeyInput("");
+    setNeedsKey(false);
+    setError(null);
+    setSession((n) => n + 1);
+  }
+
+  // Load sample applicants on mount (and again after a key is entered).
+  useEffect(() => {
+    if (needsKey) return;
     (async () => {
       try {
         const s = await fetchSamples();
@@ -54,11 +98,12 @@ export default function App() {
           setSelectedSample(s[0].id);
           setTranscript(s[0].transcript);
         }
-      } catch {
-        // samples are optional
+      } catch (e) {
+        handleAuthError(e); // samples are otherwise optional
       }
     })();
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session, needsKey]);
 
   function handleSampleChange(id: string) {
     setSelectedSample(id);
@@ -70,27 +115,29 @@ export default function App() {
     try {
       const r = await listReviews(true);
       setReviews(r);
-    } catch {
-      // ignore — reviews are optional
+    } catch (e) {
+      handleAuthError(e); // reviews are otherwise optional
     }
   }
 
   useEffect(() => {
-    loadReviews();
-  }, []);
+    if (!needsKey) loadReviews();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session, needsKey]);
 
   async function handleResolve(id: number, status: "approved" | "declined") {
     try {
       await resolveReview(id, status);
       await loadReviews();
     } catch (e) {
+      if (handleAuthError(e)) return;
       setError(e instanceof Error ? e.message : "Failed to resolve review");
     }
   }
 
   async function checkHealth() {
     try {
-      await health();
+      setInfo(await health());
       setBackendUp(true);
     } catch {
       setBackendUp(false);
@@ -105,6 +152,7 @@ export default function App() {
       setResult(res);
       setBackendUp(true);
     } catch (e) {
+      if (handleAuthError(e)) return;
       setError(e instanceof Error ? e.message : "Unknown error");
       setBackendUp(false);
     } finally {
@@ -176,6 +224,25 @@ export default function App() {
               <p className="text-xs text-slate-500">AI underwriting analyst agent team</p>
             </div>
           </div>
+          <div className="flex items-center gap-2">
+          {info && (
+            <span
+              title={
+                info.llm_mode === "local"
+                  ? "A local model is used — no data leaves this machine"
+                  : info.llm_mode === "remote"
+                    ? "A remote model is used — applicant text is sent to a third party"
+                    : "Demo mode: deterministic rules, no AI model is called"
+              }
+              className={`rounded-full border px-2.5 py-1 text-xs font-medium ${
+                info.llm_mode === "remote"
+                  ? "border-amber-200 bg-amber-50 text-amber-700"
+                  : "border-slate-200 bg-slate-50 text-slate-600"
+              }`}
+            >
+              {info.llm_mode === "local" ? "Local AI" : info.llm_mode === "remote" ? "Remote AI" : "Demo mode"}
+            </span>
+          )}
           <button
             onClick={checkHealth}
             className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50"
@@ -187,8 +254,54 @@ export default function App() {
             />
             {backendUp === null ? "Check backend" : backendUp ? "Backend online" : "Backend offline"}
           </button>
+          {info?.auth_required && !needsKey && (
+            <button
+              onClick={() => {
+                apiKey.clear();
+                setNeedsKey(true);
+              }}
+              className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50"
+            >
+              Sign out
+            </button>
+          )}
+          </div>
         </div>
       </header>
+
+      {needsKey && (
+        <div className="mx-auto mt-6 max-w-5xl px-6">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              saveKey();
+            }}
+            className="rounded-2xl border border-indigo-200 bg-indigo-50 p-4"
+          >
+            <label htmlFor="api-key" className="mb-1 block text-sm font-semibold text-indigo-900">
+              API key required
+            </label>
+            <p className="mb-3 text-xs text-indigo-800">
+              This server is protected. The key is kept only in this browser tab (session storage) and is never stored on disk.
+            </p>
+            <div className="flex gap-2">
+              <input
+                id="api-key"
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                value={keyInput}
+                onChange={(e) => setKeyInput(e.target.value)}
+                className="flex-1 rounded-lg border border-indigo-200 bg-white px-3 py-2 text-sm"
+                placeholder="Paste your API key"
+              />
+              <button type="submit" className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700">
+                Unlock
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       <main className="mx-auto max-w-5xl px-6 py-8">
         {/* Input card */}

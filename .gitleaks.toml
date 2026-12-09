@@ -1,0 +1,16 @@
+# Extend the default gitleaks rules; only allowlist obvious non-secrets.
+title = "live_underwriter gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Test fixtures and documentation placeholders (not real credentials)"
+paths = [
+  '''^backend/tests/''',
+  '''^backend/\.env\.example$''',
+]
+regexes = [
+  '''CHANGE_ME[A-Za-z0-9_]*''',
+  '''test-only-audit-key-[0-9a-f]+''',
+]

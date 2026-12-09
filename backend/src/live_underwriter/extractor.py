@@ -1,0 +1,132 @@
+"""Deterministic applicant-data extractor (demo mode / LLM fallback).
+
+This is the rule-based twin of the LLM normalizer. It lets the whole pipeline
+run with **no LLM, no API key and no network** — the zero-setup path for
+first-time visitors, CI, and the safe fallback when a model is unreachable or
+remote use has not been consented to.
+
+It also provides :func:`ungrounded_fields`, a hallucination / prompt-injection
+check applied to *every* extraction (LLM or rules): a value that does not
+literally appear in the transcript cannot have come from the applicant.
+
+All patterns are linear-time (no nested quantifiers) so hostile input cannot
+trigger catastrophic backtracking.
+"""
+
+from __future__ import annotations
+
+import re
+
+from live_underwriter.state import ApplicantInfo
+
+_NAME_WORD = r"[A-Z][A-Za-z'’-]{1,24}"
+_NAME = rf"{_NAME_WORD}(?:\s+{_NAME_WORD}){{0,3}}"
+
+_NAME_INTRO_RE = re.compile(rf"(?i:my name is|name is|this is|i am|i'm)\s+({_NAME})")
+_NAME_BEFORE_POLICY_RE = re.compile(rf"({_NAME_WORD}(?:\s+{_NAME_WORD}){{1,3}})\s*,\s*(?i:policy)")
+_POLICY_RE = re.compile(r"\b([A-Za-z]{2,5}-\d{3,8})\b")
+_POLICY_LOOSE_RE = re.compile(r"(?i)\bpolicy\s*(?:number|no\.?|#)?\s*:?\s*(\d{3,8})\b")
+_EMAIL_RE = re.compile(r"\b[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,4}\b")
+_PHONE_RE = re.compile(r"(?<![\w-])\+?\d[\d\s().-]{7,18}\d(?![\w-])")
+_DOB_RE = re.compile(
+    r"(?i)(?:born|dob|date of birth)(?:\s+on|\s+is|:)?\s+"
+    r"(\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4}|\d{1,2}\s+[A-Za-z]{3,9}\.?,?\s+\d{4})"
+)
+_OCCUPATION_RE = re.compile(
+    r"(?i)(?:i work as|i'm an?|i am an?|work as an?|occupation is)\s+([a-z][a-z -]{2,40}?)(?=[,.;]|\s+(?:and|with|policy|born)\b|$)"
+)
+
+_MONEY = r"\$?\s*(\d[\d,]*(?:\.\d+)?)\s*(k|m|million|thousand)?\b"
+_COVERAGE_RE = re.compile(rf"(?i)\bcoverage(?:\s+amount)?(?:\s+of|\s+is)?\s*:?\s*{_MONEY}")
+_INCOME_RE = re.compile(rf"(?i)\b(?:annual\s+)?income(?:\s+of|\s+is)?\s*:?\s*{_MONEY}")
+
+_MULTIPLIERS = {"k": 1_000.0, "thousand": 1_000.0, "m": 1_000_000.0, "million": 1_000_000.0}
+
+
+def _money(match: re.Match[str] | None) -> float | None:
+    if not match:
+        return None
+    try:
+        value = float(match.group(1).replace(",", ""))
+    except ValueError:
+        return None
+    value *= _MULTIPLIERS.get((match.group(2) or "").lower(), 1.0)
+    return value if 0 < value < 1e12 else None
+
+
+def extract_applicant(transcript: str) -> ApplicantInfo:
+    """Extract applicant fields from ``transcript`` using patterns only."""
+    text = transcript or ""
+
+    name_match = _NAME_INTRO_RE.search(text) or _NAME_BEFORE_POLICY_RE.search(text)
+    policy_match = _POLICY_RE.search(text)
+    policy = policy_match.group(1).upper() if policy_match else None
+    if policy is None:
+        loose = _POLICY_LOOSE_RE.search(text)
+        policy = loose.group(1) if loose else None
+
+    email_match = _EMAIL_RE.search(text)
+    phone_match = _PHONE_RE.search(text)
+    dob_match = _DOB_RE.search(text)
+    job_match = _OCCUPATION_RE.search(text)
+
+    applicant = ApplicantInfo(
+        full_name=name_match.group(1).strip() if name_match else None,
+        date_of_birth=dob_match.group(1) if dob_match else None,
+        email=email_match.group(0) if email_match else None,
+        phone=phone_match.group(0).strip() if phone_match else None,
+        policy_number=policy,
+        coverage_amount=_money(_COVERAGE_RE.search(text)),
+        annual_income=_money(_INCOME_RE.search(text)),
+        occupation=job_match.group(1).strip() if job_match else None,
+    )
+    return applicant
+
+
+def _digits(value: str) -> str:
+    return re.sub(r"\D", "", value)
+
+
+def _numbers_in(text: str) -> set[float]:
+    """All numeric values mentioned in ``text`` (handles 1,000 / 500k / 1.2 million)."""
+    found: set[float] = set()
+    for m in re.finditer(r"(\d[\d,]*(?:\.\d+)?)\s*(k|m|million|thousand)?\b", text, re.IGNORECASE):
+        try:
+            value = float(m.group(1).replace(",", ""))
+        except ValueError:
+            continue
+        found.add(value * _MULTIPLIERS.get((m.group(2) or "").lower(), 1.0))
+    return found
+
+
+def ungrounded_fields(applicant: ApplicantInfo, transcript: str) -> list[str]:
+    """Return applicant fields whose value is not supported by ``transcript``.
+
+    * names: every word must appear in the transcript (case-insensitive)
+    * policy / email / occupation: must appear as a substring
+    * phone: digit sequence must appear
+    * money: the number must be mentioned (any common spelling)
+
+    Date of birth is not checked here because it is reformatted to ISO by the
+    DOB normalizer before this runs.
+    """
+    lowered = transcript.lower()
+    bad: list[str] = []
+
+    if applicant.full_name:
+        words = re.findall(r"[a-z'’-]+", applicant.full_name.lower())
+        if any(w not in lowered for w in words):
+            bad.append("full_name")
+    for field in ("policy_number", "email", "occupation"):
+        value = getattr(applicant, field)
+        if value and str(value).lower() not in lowered:
+            bad.append(field)
+    if applicant.phone and _digits(applicant.phone) not in _digits(transcript):
+        bad.append("phone")
+
+    mentioned = _numbers_in(transcript)
+    for field in ("coverage_amount", "annual_income"):
+        value = getattr(applicant, field)
+        if value is not None and not any(abs(value - n) < 0.5 for n in mentioned):
+            bad.append(field)
+    return bad

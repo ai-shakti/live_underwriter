@@ -12,6 +12,13 @@ from live_underwriter.logging_conf import get_logger
 
 logger = get_logger(__name__)
 
+MAX_PDF_PAGES = 50
+MAX_PDF_CHARS = 100_000
+
+
+class PDFTooLargeError(ValueError):
+    """Raised when a PDF exceeds the page limit (decompression-bomb guard)."""
+
 
 def extract_pdf_text(pdf_path: str | Path) -> str:
     """Extract all text from a PDF file."""
@@ -21,6 +28,10 @@ def extract_pdf_text(pdf_path: str | Path) -> str:
         raise RuntimeError("pypdf is not installed. Install with: uv add pypdf") from exc
 
     reader = PdfReader(str(pdf_path))
+    if reader.is_encrypted:
+        raise ValueError("Encrypted PDFs are not supported")
+    if len(reader.pages) > MAX_PDF_PAGES:
+        raise PDFTooLargeError(f"PDF has more than {MAX_PDF_PAGES} pages")
     pages = []
     for page in reader.pages:
         try:
@@ -29,6 +40,6 @@ def extract_pdf_text(pdf_path: str | Path) -> str:
             logger.warning("pdf: could not extract text from a page: %s", exc)
             text = ""
         pages.append(text)
-    full = "\n".join(pages).strip()
-    logger.info("pdf: extracted %d chars from %s", len(full), pdf_path)
+    full = "\n".join(pages).strip()[:MAX_PDF_CHARS]
+    logger.info("pdf: extracted %d chars", len(full))
     return full

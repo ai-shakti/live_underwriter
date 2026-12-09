@@ -1,223 +1,288 @@
 # Live Underwriter
 
-**AI underwriting analyst agent team** — live, voice-driven risk assessment, policy verification, and decisioning.
+[![CI](https://github.com/ai-shakti/live_underwriter/actions/workflows/ci.yml/badge.svg)](https://github.com/ai-shakti/live_underwriter/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-> Automate the work of an underwriting analyst: gather applicant information, verify policy/account details, assess risk, and make accept/decline decisions — all through natural voice interaction.
+**Multi-agent AI decision platform for financial services** — underwriting origination and collections servicing, powered by LangGraph. **Runs with no API key, no LLM and no cloud account.**
 
-## Why Live Underwriter?
+> A reference architecture for AI-driven financial decisioning: a state-machine, audit-first engine with compliance gates, human-in-the-loop review, and a **tamper-evident audit trail**. Privacy-first: the model runs locally, and sending data to a hosted LLM is an explicit opt-in.
 
-Underwriting is a high-volume, decision-heavy job. `live_underwriter` turns it into an **agent team** that:
+> **Status:** v0.2 reference prototype with synthetic data. Not production-certified — read [SECURITY.md](SECURITY.md) before pointing it at anything real.
 
-- 🎙️ **Talks to applicants** — live voice intake (speech-to-text) and voice responses (text-to-speech)
-- 🔍 **Normalizes & validates** applicant data before any decision
-- ✅ **Verifies** policy/account details against records
-- 🧠 **Assesses risk** — fraud detection, document review, and payout/decision calculation
-- 🤝 **Coordinates** multiple specialist agents through a stateful LangGraph workflow
+### See it
 
-## Architecture
+[![Audit trail and explainability](demo-output/scene-3-audit-trail.png)](demo-output/live-underwriter-demo.mp4)
 
-```mermaid
-flowchart TD
-    A[User Voice Input] --> B[STT: Speech-to-Text]
-    B --> C[1. Normalization]
-    C --> D[2. Validation]
-    D --> E[3. Verify Account/Policy]
-    E --> F{Policy Exists?}
-    F -- No --> G[Reject / Escalate]
-    F -- Yes --> H[4. Review & Verify]
-    H --> I[5. Submit Decision]
-    I --> J[Fraud Detection]
-    J --> K[Document Review]
-    K --> L[Risk / Payout Calculation]
-    L --> M[6. Decision]
-    M --> N[TTS: Text-to-Speech]
-    N --> O[Voice Response to User]
+*Click for the walkthrough video: a clean application (ACCEPT), a flagged case (REVIEW with human-in-the-loop), and the audit trail.*
+
+### Try it in 2 minutes — no key, no LLM
+
+```bash
+git clone https://github.com/ai-shakti/live_underwriter && cd live_underwriter
+make install
+make demo          # deterministic rule engine, loopback only -> http://localhost:5173
 ```
 
-### Agent Team
+Pick a sample applicant in the UI and watch the nine agents decide. Demo mode extracts the
+applicant's details with rules instead of an LLM; everything else (gates, compliance, fraud,
+scoring, human review, audit ledger) is the real engine.
 
-| Agent | Role |
-|-------|------|
-| **Voice Intake** | STT → text, TTS → voice response |
-| **Normalization** | Clean & standardize applicant data |
-| **Validation** | Check data completeness & format |
-| **Policy Verification** | Verify account/policy exists |
-| **Review** | Review & verify applicant details |
-| **Fraud Detection** | Flag suspicious applications |
-| **Document Review** | Analyze supporting documents |
-| **Risk / Decision** | Calculate risk & underwriting decision |
+---
 
-### How the agents spawn and analyze
+## Platform Overview
 
-The workflow is a **LangGraph state machine**. Each agent is a node that reads
-the shared `UnderwritingState`, does its analysis, and writes back a partial
-update. The graph routes between nodes based on the state — so agents "spawn"
-sequentially, each building on the previous one's output.
-
-```mermaid
-flowchart TD
-    subgraph Intake
-        A[User Input<br/>transcript / voice] --> B[STT<br/>faster-whisper]
-        B --> C[Normalize Agent<br/>LLM extracts structured data<br/>+ DOB normalization]
-    end
-
-    subgraph Core Analysis
-        C --> D[Validate Agent<br/>required fields + format checks]
-        D --> E[Verify Policy Agent<br/>SQLite lookup + fuzzy/suffix match]
-        E --> F{Policy verified?}
-        F -- No --> G[Reject / END]
-        F -- Yes --> H[Review Agent<br/>reconcile applicant vs policy]
-    end
-
-    subgraph Risk Analysis
-        H --> I[Fraud Check Agent<br/>keywords + velocity + mismatches]
-        I --> J[Document Review Agent<br/>analyze bank statements / tax returns]
-        J --> K[Risk Decision Agent<br/>score 0-100 -> accept/decline/review]
-    end
-
-    subgraph Human Oversight
-        K --> L{Flagged?<br/>high risk / review / flags}
-        L -- Yes --> M[Create Review Record]
-        M --> N[Human Review Queue<br/>approve / decline]
-        L -- No --> O[Final Decision]
-        N --> O
-    end
-
-    O --> P[TTS<br/>Kokoro speaks decision]
+```
+                    ┌──────────────────────────────────────┐
+                    │        SHARED ARCHITECTURE            │
+                    │  LangGraph State Machine              │
+                    │  Pydantic State Schema                │
+                    │  Audit Trail / Explainability         │
+                    │  Compliance Layer                     │
+                    │  Human-in-the-Loop                    │
+                    └──────────┬───────────────────────────┘
+                               │
+              ┌────────────────┼────────────────┐
+              │                │                │
+              ▼                ▼                ▼
+    ┌─────────────────┐ ┌─────────────┐ ┌─────────────────┐
+    │   UNDERWRITING   │ │ CLAIMS(plan)│ │   COLLECTIONS    │
+    │   (Origination)  │ │ (Servicing) │ │   (Servicing)    │
+    ├─────────────────┤ ├─────────────┤ ├─────────────────┤
+    │ Normalize        │ │ FNOL Triage │ │ Borrower Intake  │
+    │ Validate         │ │ Damage Est  │ │ Reg F Compliance │
+    │ Policy Verify    │ │ Fraud Check │ │ Hardship Triage  │
+    │ Risk Assessment  │ │ Adjuster    │ │ RPC Optimization │
+    │ Decision         │ │ Settlement  │ │ Arrangement      │
+    └─────────────────┘ └─────────────┘ └─────────────────┘
 ```
 
-**How analysis flows through the state:**
+Underwriting, claims, and collections are all instances of the same pattern: **intake → normalize → validate → apply rules → decide → execute**. Underwriting and collections are implemented; **claims is planned** (the diagram shows the intended shape).
 
-| Step | Agent | Reads from state | Writes to state |
-|------|-------|------------------|-----------------|
-| 1 | **Normalize** | `transcript` | `applicant` (structured) |
-| 2 | **Validate** | `applicant` | audit trail (errors) |
-| 3 | **Verify Policy** | `applicant.policy_number` | `policy` (verified?) |
-| 4 | **Review** | `applicant`, `policy` | audit trail (mismatches) |
-| 5 | **Fraud Check** | `transcript`, `applicant` | `risk.flags` |
-| 6 | **Document Review** | `applicant` → DB docs | `risk.flags` |
-| 7 | **Risk Decision** | `applicant`, `policy`, `risk` | `risk`, `decision` |
-| 8 | **Human Review** | `risk` (if flagged) | review record |
+---
 
-Each agent is **stateless and composable** — it only transforms the shared
-state, so the graph can be re-wired, agents added/removed, or the flow branched
-without touching the other agents.
+## Underwriting Workflow
+
+```
+normalize → validate → compliance → verify_policy → review → fraud_check → document_review → decision
+                │            │             │            │
+           ┌────┴────┐  ┌───┴───┐    ┌────┴────┐  ┌───┴───┐
+           │complete │  │standard│    │continue │  │auto   │
+           │partial  │  │scra    │    │reject   │  │accept │
+           │insuff.  │  │blocked │    └─────────┘  │review │
+           └─────────┘  └───────┘                  │escalate│
+                                                    └───┬───┘
+                                                        │
+                                                   ┌────┴────┐
+                                                   │human    │
+                                                   │review   │
+                                                   │continue │
+                                                   │reject   │
+                                                   └─────────┘
+```
+
+### Agents
+
+| Agent | Function |
+|-------|----------|
+| **Normalize** | LLM extracts structured applicant data from transcript |
+| **Validate** | Required-field and format checks |
+| **Compliance** | SCRA detection, jurisdiction rules, UDAAP fairness checks |
+| **Verify Policy** | SQLite lookup with fuzzy/suffix matching for STT errors |
+| **Review** | LLM-powered reconciliation (handles nicknames, suffixes) |
+| **Fraud Check** | Keyword, velocity, and mismatch detection |
+| **Document Review** | Analyzes bank statements, tax returns, IDs for risk signals |
+| **Risk Decision** | LLM + rule-based blended scoring (0-100) |
+| **Human Review** | Breakpoint for flagged cases — "AI recommends, human decides" |
+
+### Conditional Gates
+
+| Gate | Routes |
+|------|--------|
+| **Data Quality** | complete → proceed / partial → flagged / insufficient → end |
+| **Compliance** | standard → proceed / scra → special handling / blocked → end |
+| **Policy** | verified → continue / unverified → reject |
+| **Risk** | auto_accept → fast path / review → standard / escalate → human review |
+| **Human Review** | approved → continue / declined → reject |
+
+---
+
+## Collections Workflow
+
+```
+borrower_intake → regf_compliance → hardship_triage → arrangement_engine → execution
+                        │                 │
+                   ┌────┴────┐       ┌────┴────┐
+                   │continue │       │hardship │
+                   │blocked  │       │standard │
+                   └─────────┘       └─────────┘
+                                        │
+                                   ┌────┴────┐
+                                   │rpc_opt  │
+                                   └─────────┘
+```
+
+| Agent | Function |
+|-------|----------|
+| **Borrower Intake** | Normalize borrower data from transcript |
+| **Reg F Compliance** | Enforce communication limits, calling hours, SCRA caps |
+| **Hardship Triage** | Detect medical/job loss/disaster hardship for loss mitigation |
+| **RPC Optimization** | Select optimal channel/time per delinquency stage |
+| **Arrangement Engine** | Propose forbearance, modification, or settlement |
+| **Execution** | Log contact attempt and execute plan |
+
+---
+
+## Key Capabilities
+
+### Audit Trail & Explainability
+Every agent appends a timestamped `AuditEntry` with decision rationale, confidence score, and input snapshot. Run with `--audit` to see the full trace:
+
+```
+✓ [normalize] extracted applicant Jane Doe     Confidence: 90%
+✓ [validate] all required fields valid         Confidence: 100%
+✓ [compliance] no compliance concerns          Confidence: 95%
+✓ [verify_policy] policy POL-1001 verified=True Confidence: 95%
+✓ [decision] Stable income, clean record       Confidence: 95%
+```
+
+### Compliance Layer
+- **SCRA**: Servicemember protections with automatic rate caps
+- **Reg F**: Communication frequency limits per channel
+- **UDAAP**: Fairness checks on transcript patterns
+- **State rules**: Jurisdiction-specific regulations (CA, NY, TX, FL, MA)
+
+### Human-in-the-Loop
+Flagged cases create review records in the database. The UI shows a review queue where underwriters approve or decline. Every reviewer action is logged in the audit trail.
+
+### Synthetic Data Generator
+Generate realistic test data on demand:
+```bash
+uv run python -m live_underwriter.data_generator --count 20 --seed-db
+```
+Produces applicants with risk profiles, matching policies, supporting documents (bank statements, tax returns, IDs), and fraud scenarios.
+
+---
 
 ## Quickstart
 
-> This project uses [`uv`](https://docs.astral.sh/uv/) for the backend and
-> [`npm`](https://www.npmjs.com/) for the frontend.
+Prerequisites: Python 3.10+ with [`uv`](https://docs.astral.sh/uv/), Node.js 18+.
 
-### Backend (Python / LangGraph / FastAPI)
+### Three ways to run it
+
+| Mode | What it needs | Data leaves your machine? |
+|---|---|---|
+| **Demo** (`make demo`) | nothing | No |
+| **Local AI** | [Ollama](https://ollama.com) with a model, e.g. `ollama pull qwen2.5` | No |
+| **Hosted AI** | an OpenAI-compatible endpoint + key, **and** `LLM_ALLOW_REMOTE=true` | **Yes** — applicant text goes to that provider |
+
+**Do I need an API key?** No. A key is only needed if you choose a hosted LLM, and the app
+refuses to use one unless you explicitly consent (`LLM_ALLOW_REMOTE=true`), because transcripts
+contain personal data. The active mode is always visible: the badge in the UI header and
+`GET /api/health` → `llm_mode` (`local` | `remote` | `demo`).
+
+### Backend
 
 ```bash
 cd backend
 uv sync --extra dev
-
-# Configure the LLM (Ollama / OpenAI-compatible). Copy the template:
-cp .env.example .env
-#   Then edit .env — set OLLAMA_MODEL (e.g. qwen2.5, qwen3, llama3.1),
-#   OLLAMA_BASE_URL, and OLLAMA_API_KEY. See .env.example for all options.
-
-# Run the CLI
+cp .env.example .env                 # optional; every setting has a safe default
 uv run live-underwriter --seed-db
-uv run live-underwriter --transcript "My name is Jane Doe, policy POL-1001, coverage 500000"
-
-# Run the API server (http://localhost:8000)
-uv run live-underwriter-api
-# or: uv run python -m uvicorn live_underwriter.api:app --reload
-
-# Run tests
-uv run python -m pytest
+uv run live-underwriter --transcript "My name is Jane Doe, policy POL-1001, coverage 500000" --audit
+uv run live-underwriter-api          # http://127.0.0.1:8000 (loopback only by default)
+uv run python -m pytest              # 167 tests, no LLM or network needed
 ```
 
-### Frontend (Vite + React + Tailwind, light theme)
+### Frontend
 
 ```bash
 cd frontend
 npm install
-npm run dev        # http://localhost:5173 (proxies /api to :8000)
-npm run build      # production build
+npm run dev                          # http://localhost:5173
 ```
 
-### Live voice intake
+### Securing the API
 
-The web UI has a **Record voice** button that captures audio from your
-microphone, sends it to `POST /api/transcribe` (faster-whisper), and fills the
-transcript box. To enable it, install the voice extras:
+With no `API_KEYS` the server only runs bound to `127.0.0.1`. To expose it, set keys — the
+server refuses to start unauthenticated on any other interface:
 
 ```bash
-cd backend
-uv sync --extra voice   # installs faster-whisper + kokoro
+export API_KEYS="alice:reviewer:$(make -s key),bob:analyst:$(make -s key)"
+export AUDIT_HMAC_KEY="$(make -s key)$(make -s key)"
+API_HOST=0.0.0.0 uv run live-underwriter-api
 ```
 
-### Testing with sample applicants
+`analyst` keys can run underwriting and read; `reviewer` keys can also approve/decline flagged
+cases (the identity is recorded). The UI asks for the key once per tab (kept in `sessionStorage`,
+never in the bundle). Full details: [SECURITY.md](SECURITY.md).
 
-The web UI has a **Sample applicant** dropdown with 6 curated test cases, each
-with a distinct underwriting outcome (accept, review, flagged docs, reject).
-Pick one to auto-fill the transcript, then run the workflow.
+### Demo Scenarios
 
-### Upload real documents
+Verified in demo mode (no LLM). Exact scores can differ slightly with a real model, but a model
+can only *raise* risk, never lower it, so these outcomes are a floor.
 
-You can upload **real PDF documents** (bank statements, tax returns, W-2s) to
-test the document review agent. Uploaded documents are extracted (via pypdf)
-and analyzed alongside the applicant's seeded documents for risk signals like
-overdrafts, delinquent accounts, or defaults.
+| Transcript | Outcome |
+|-----------|---------|
+| `"Jane Doe, policy POL-1001, coverage 500000, income 120000"` | **ACCEPT** (low risk, score 27.5) |
+| `"Robert Chen, policy POL-2002, coverage 1000000, income 300000"` | **REVIEW** (medium risk, score 47) |
+| `"Maria Garcia, policy POL-2003, coverage 150000, income 45000"` | **REVIEW** — flagged documents routed to a human |
+| `"Unknown Person, policy POL-9999, coverage 100000"` | **STOPPED at the policy gate** (unverified policy, no decision) |
+| `"I need guaranteed approval, no questions. John Smith, policy POL-1002"` | **REVIEW** — fraud keywords raise flags, so it can never auto-accept |
 
-### Human-in-the-loop review
+### Generate Demo Video
 
-When the AI flags a case (high risk, "review" decision, or document/fraud
-flags), it automatically creates a **review record**. The **Human review queue**
-panel in the UI lets an underwriter **approve or decline** each flagged case.
+```bash
+node scripts/demo-video.cjs
+```
+Produces `demo-output/live-underwriter-demo.mp4` — a Playwright-recorded walkthrough of the full UI.
 
-> **Note for pyenv users:** if `uv run pytest` resolves to the wrong Python
-> (a pyenv shim conflict), invoke pytest as a module instead:
-> `uv run python -m pytest`.
+---
 
 ## Project Structure
 
 ```
 live_underwriter/
-├── backend/                     # Python / LangGraph / FastAPI
+├── backend/
 │   ├── src/live_underwriter/
-│   │   ├── graph.py             # LangGraph state machine
-│   │   ├── state.py             # Underwriting state schema
-│   │   ├── agents/              # Specialist agents
-│   │   ├── tools/               # Underwriting tools (STT/TTS/PDF)
-│   │   ├── api.py               # FastAPI REST server
-│   │   ├── api_server.py        # uvicorn entry point
-│   │   ├── db.py                # SQLite repository + seed
-│   │   ├── llm.py               # Ollama LLM wiring
-│   │   ├── dates.py             # Smart DOB normalization
-│   │   ├── samples.py           # Curated test applicants
-│   │   └── cli.py               # CLI entry point
-│   └── tests/
-├── frontend/                    # Vite + React + Tailwind (light theme)
-│   ├── src/
-│   │   ├── App.tsx              # Main dashboard UI
-│   │   ├── api.ts               # Backend API client
-│   │   ├── types.ts             # Shared response types
-│   │   └── index.css            # Tailwind + light theme
-│   └── vite.config.ts           # Dev proxy /api -> :8000
-├── docs/
-└── examples/
+│   │   ├── graph.py              # LangGraph state machine
+│   │   ├── state.py              # Pydantic state schema
+│   │   ├── agents/               # 9 specialist agents (normalize, validate, compliance, ...)
+│   │   ├── collections/          # Collections workflow (6 agents)
+│   │   ├── llm.py                # LLM wiring: local-first, remote needs consent, demo fallback
+│   │   ├── extractor.py          # Rule-based extractor + grounding check (anti-hallucination/injection)
+│   │   ├── security.py           # Auth + roles, rate limits, body limits, headers, PII log masking
+│   │   ├── audit.py              # HMAC-chained tamper-evident audit ledger
+│   │   ├── api.py / api_server.py# FastAPI REST server (secure by default)
+│   │   ├── db.py                 # SQLite repository
+│   │   ├── data_generator.py     # Synthetic data generator
+│   │   └── cli.py                # CLI entry point
+│   └── tests/                    # 167 hermetic tests (no LLM, no network)
+├── frontend/                     # Vite + React + Tailwind
+├── docs/                         # architecture, compliance, demo scenarios, plan
+├── scripts/demo-video.cjs        # Playwright video generator
+├── .github/workflows/ci.yml      # lint, types, tests, build, dependency + secret scans
+└── SECURITY.md                   # threat model, guarantees, known limitations
 ```
 
 ## Roadmap
 
-- [x] Core underwriting pipeline (normalize → validate → verify → review → decide)
-- [x] Fraud detection agent
-- [x] Document review agent
-- [x] Risk / decision calculation
-- [x] Voice layer (STT/TTS)
-- [x] FastAPI REST backend
-- [x] Vite + React + Tailwind frontend (light theme)
-- [x] Live voice intake in the web UI (mic → STT → transcript)
-- [x] Human-in-the-loop review for flagged cases
-- [x] Sample applicant selector (test different underwriting outcomes)
-- [x] Smart DOB normalization (understands any date format)
-- [x] Real PDF document extraction (pypdf)
-- [x] Upload real documents for testing (PDF → text → document review)
+**Shipped in v0.2** — secure by default
+- [x] Zero-setup demo mode (rule-based extractor) + LLM fallback
+- [x] Consent-gated LLM: local by default, hosted only with `LLM_ALLOW_REMOTE=true`
+- [x] API-key auth with analyst/reviewer roles, rate limits, upload and body limits, security headers
+- [x] LLM trust boundary: grounding check, LLM can only raise risk, flagged cases never auto-accept
+- [x] HMAC-chained tamper-evident audit ledger + reviewer accountability
+- [x] CI with lint, strict types, tests, dependency audits and secret scanning
+
+**Next (v0.3)**
+- [ ] Docker / docker-compose (needs verification on a Docker host)
+- [ ] Claims workflow (the third pattern in the architecture)
+- [ ] Real PII redaction / tokenization before any remote LLM call
+- [ ] Postgres option, shared rate-limit store, SSO
+- [ ] Fairness / bias monitoring on decisions
+- [ ] Reg F calling hours in the borrower's local time
+
+**Done earlier (v0.1)**: core pipeline, fraud + document review agents, risk scoring, voice layer
+(STT/TTS), FastAPI + React UI, human-in-the-loop review, sample applicants, DOB normalization, PDF upload.
 
 ## License
 

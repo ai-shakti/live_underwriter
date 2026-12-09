@@ -9,10 +9,12 @@ from __future__ import annotations
 import os
 import wave
 from pathlib import Path
-
-import numpy as np
+from typing import TYPE_CHECKING
 
 from live_underwriter.logging_conf import get_logger
+
+if TYPE_CHECKING:  # numpy is an optional (voice extra) dependency; import lazily at runtime
+    import numpy as np
 
 logger = get_logger(__name__)
 
@@ -24,6 +26,8 @@ SAMPLE_RATE = 24000
 
 def _write_wav(audio: np.ndarray, out: Path) -> None:
     """Write a float32 numpy array ([-1, 1]) to a 16-bit PCM WAV file."""
+    import numpy as np
+
     # Clamp and convert to int16.
     pcm = np.clip(audio, -1.0, 1.0)
     pcm = (pcm * 32767).astype(np.int16)
@@ -42,6 +46,7 @@ def synthesize(text: str, output_path: str | Path, voice: str | None = None) -> 
         raise RuntimeError(
             "kokoro is not installed. Install with: uv sync --extra voice"
         ) from exc
+    import numpy as np
 
     pipeline = KPipeline(lang_code="a")  # American English
     out = Path(output_path)
