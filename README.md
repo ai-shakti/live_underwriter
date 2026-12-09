@@ -1,14 +1,31 @@
 # Live Underwriter
 
-**Multi-agent AI decision platform for financial services** — underwriting origination and collections servicing, powered by LangGraph.
+[![CI](https://github.com/ai-shakti/live_underwriter/actions/workflows/ci.yml/badge.svg)](https://github.com/ai-shakti/live_underwriter/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-> A reference architecture for AI-driven financial decisioning. The same state-machine, audit-first engine handles underwriting (origination) and collections (servicing), with compliance and explainability built in from day one.
+**Multi-agent AI decision platform for financial services** — underwriting origination and collections servicing, powered by LangGraph. **Runs with no API key, no LLM and no cloud account.**
 
-### Demo Video
+> A reference architecture for AI-driven financial decisioning: a state-machine, audit-first engine with compliance gates, human-in-the-loop review, and a **tamper-evident audit trail**. Privacy-first: the model runs locally, and sending data to a hosted LLM is an explicit opt-in.
 
-https://github.com/user-attachments/assets/live-underwriter-demo.mp4
+> **Status:** v0.2 reference prototype with synthetic data. Not production-certified — read [SECURITY.md](SECURITY.md) before pointing it at anything real.
 
-> The video walks through a clean application (ACCEPT), a flagged case (REVIEW with human-in-the-loop), the audit trail with explainability, and the CLI with `--audit` output.
+### See it
+
+[![Audit trail and explainability](demo-output/scene-3-audit-trail.png)](demo-output/live-underwriter-demo.mp4)
+
+*Click for the walkthrough video: a clean application (ACCEPT), a flagged case (REVIEW with human-in-the-loop), and the audit trail.*
+
+### Try it in 2 minutes — no key, no LLM
+
+```bash
+git clone https://github.com/ai-shakti/live_underwriter && cd live_underwriter
+make install
+make demo          # deterministic rule engine, loopback only -> http://localhost:5173
+```
+
+Pick a sample applicant in the UI and watch the nine agents decide. Demo mode extracts the
+applicant's details with rules instead of an LLM; everything else (gates, compliance, fraud,
+scoring, human review, audit ledger) is the real engine.
 
 ---
 
@@ -28,7 +45,7 @@ https://github.com/user-attachments/assets/live-underwriter-demo.mp4
               │                │                │
               ▼                ▼                ▼
     ┌─────────────────┐ ┌─────────────┐ ┌─────────────────┐
-    │   UNDERWRITING   │ │   CLAIMS    │ │   COLLECTIONS    │
+    │   UNDERWRITING   │ │ CLAIMS(plan)│ │   COLLECTIONS    │
     │   (Origination)  │ │ (Servicing) │ │   (Servicing)    │
     ├─────────────────┤ ├─────────────┤ ├─────────────────┤
     │ Normalize        │ │ FNOL Triage │ │ Borrower Intake  │
@@ -39,7 +56,7 @@ https://github.com/user-attachments/assets/live-underwriter-demo.mp4
     └─────────────────┘ └─────────────┘ └─────────────────┘
 ```
 
-Underwriting, claims, and collections are all instances of the same pattern: **intake → normalize → validate → apply rules → decide → execute**. The same engine serves all three.
+Underwriting, claims, and collections are all instances of the same pattern: **intake → normalize → validate → apply rules → decide → execute**. Underwriting and collections are implemented; **claims is planned** (the diagram shows the intended shape).
 
 ---
 
@@ -148,21 +165,31 @@ Produces applicants with risk profiles, matching policies, supporting documents 
 
 ## Quickstart
 
-### Prerequisites
-- Python 3.10+ with [`uv`](https://docs.astral.sh/uv/)
-- Node.js 18+
-- An LLM endpoint (Ollama local or OpenAI-compatible API)
+Prerequisites: Python 3.10+ with [`uv`](https://docs.astral.sh/uv/), Node.js 18+.
+
+### Three ways to run it
+
+| Mode | What it needs | Data leaves your machine? |
+|---|---|---|
+| **Demo** (`make demo`) | nothing | No |
+| **Local AI** | [Ollama](https://ollama.com) with a model, e.g. `ollama pull qwen2.5` | No |
+| **Hosted AI** | an OpenAI-compatible endpoint + key, **and** `LLM_ALLOW_REMOTE=true` | **Yes** — applicant text goes to that provider |
+
+**Do I need an API key?** No. A key is only needed if you choose a hosted LLM, and the app
+refuses to use one unless you explicitly consent (`LLM_ALLOW_REMOTE=true`), because transcripts
+contain personal data. The active mode is always visible: the badge in the UI header and
+`GET /api/health` → `llm_mode` (`local` | `remote` | `demo`).
 
 ### Backend
 
 ```bash
 cd backend
 uv sync --extra dev
-cp .env.example .env          # Configure OLLAMA_MODEL, OLLAMA_BASE_URL
+cp .env.example .env                 # optional; every setting has a safe default
 uv run live-underwriter --seed-db
 uv run live-underwriter --transcript "My name is Jane Doe, policy POL-1001, coverage 500000" --audit
-uv run live-underwriter-api   # http://localhost:8000
-uv run pytest                 # 105 tests
+uv run live-underwriter-api          # http://127.0.0.1:8000 (loopback only by default)
+uv run python -m pytest              # 167 tests, no LLM or network needed
 ```
 
 ### Frontend
@@ -170,18 +197,36 @@ uv run pytest                 # 105 tests
 ```bash
 cd frontend
 npm install
-npm run dev                   # http://localhost:5173
+npm run dev                          # http://localhost:5173
 ```
+
+### Securing the API
+
+With no `API_KEYS` the server only runs bound to `127.0.0.1`. To expose it, set keys — the
+server refuses to start unauthenticated on any other interface:
+
+```bash
+export API_KEYS="alice:reviewer:$(make -s key),bob:analyst:$(make -s key)"
+export AUDIT_HMAC_KEY="$(make -s key)$(make -s key)"
+API_HOST=0.0.0.0 uv run live-underwriter-api
+```
+
+`analyst` keys can run underwriting and read; `reviewer` keys can also approve/decline flagged
+cases (the identity is recorded). The UI asks for the key once per tab (kept in `sessionStorage`,
+never in the bundle). Full details: [SECURITY.md](SECURITY.md).
 
 ### Demo Scenarios
 
-| Transcript | Expected Outcome |
-|-----------|-----------------|
-| `"Jane Doe, policy POL-1001, coverage 500000, income 120000"` | **ACCEPT** (low risk) |
-| `"Robert Chen, policy POL-2002, coverage 1000000, income 300000"` | **REVIEW** (medium risk) |
-| `"Maria Garcia, policy POL-2003, coverage 150000, income 45000"` | **ESCALATED** (flagged docs) |
-| `"Unknown Person, policy POL-9999, coverage 100000"` | **REJECTED** (unverified policy) |
-| `"I need guaranteed approval, no questions. John Smith, policy POL-1002"` | **ESCALATED** (fraud keywords) |
+Verified in demo mode (no LLM). Exact scores can differ slightly with a real model, but a model
+can only *raise* risk, never lower it, so these outcomes are a floor.
+
+| Transcript | Outcome |
+|-----------|---------|
+| `"Jane Doe, policy POL-1001, coverage 500000, income 120000"` | **ACCEPT** (low risk, score 27.5) |
+| `"Robert Chen, policy POL-2002, coverage 1000000, income 300000"` | **REVIEW** (medium risk, score 47) |
+| `"Maria Garcia, policy POL-2003, coverage 150000, income 45000"` | **REVIEW** — flagged documents routed to a human |
+| `"Unknown Person, policy POL-9999, coverage 100000"` | **STOPPED at the policy gate** (unverified policy, no decision) |
+| `"I need guaranteed approval, no questions. John Smith, policy POL-1002"` | **REVIEW** — fraud keywords raise flags, so it can never auto-accept |
 
 ### Generate Demo Video
 
@@ -200,58 +245,44 @@ live_underwriter/
 │   ├── src/live_underwriter/
 │   │   ├── graph.py              # LangGraph state machine
 │   │   ├── state.py              # Pydantic state schema
-│   │   ├── agents/               # 9 specialist agents
-│   │   │   ├── normalize.py      # LLM data extraction
-│   │   │   ├── validate.py       # Field validation
-│   │   │   ├── compliance.py     # SCRA, UDAAP, jurisdiction
-│   │   │   ├── verify_policy.py  # Policy lookup + fuzzy match
-│   │   │   ├── review.py         # LLM reconciliation
-│   │   │   ├── fraud_check.py    # Fraud heuristics
-│   │   │   ├── document_review.py# Document analysis
-│   │   │   ├── risk_decision.py  # LLM + rule-based scoring
-│   │   │   └── human_review.py   # HITL breakpoint
-│   │   ├── collections/          # Collections workflow
-│   │   │   ├── graph.py
-│   │   │   ├── state.py
-│   │   │   └── agents/           # 6 collections agents
-│   │   ├── data_generator.py     # Synthetic data generator
-│   │   ├── api.py                # FastAPI REST server
+│   │   ├── agents/               # 9 specialist agents (normalize, validate, compliance, ...)
+│   │   ├── collections/          # Collections workflow (6 agents)
+│   │   ├── llm.py                # LLM wiring: local-first, remote needs consent, demo fallback
+│   │   ├── extractor.py          # Rule-based extractor + grounding check (anti-hallucination/injection)
+│   │   ├── security.py           # Auth + roles, rate limits, body limits, headers, PII log masking
+│   │   ├── audit.py              # HMAC-chained tamper-evident audit ledger
+│   │   ├── api.py / api_server.py# FastAPI REST server (secure by default)
 │   │   ├── db.py                 # SQLite repository
-│   │   ├── llm.py                # LLM wiring
+│   │   ├── data_generator.py     # Synthetic data generator
 │   │   └── cli.py                # CLI entry point
-│   └── tests/                    # 105 tests
+│   └── tests/                    # 167 hermetic tests (no LLM, no network)
 ├── frontend/                     # Vite + React + Tailwind
-│   └── src/
-│       ├── App.tsx               # Dashboard UI
-│       ├── api.ts                # API client
-│       └── types.ts              # TypeScript types
-├── docs/
-│   ├── architecture.md           # Architecture diagrams
-│   ├── compliance.md             # Regulatory framework
-│   └── demo-scenarios.md         # 8 documented scenarios
-└── scripts/
-    └── demo-video.cjs            # Playwright video generator
-```
-│   └── vite.config.ts           # Dev proxy /api -> :8000
-├── docs/
-└── examples/
+├── docs/                         # architecture, compliance, demo scenarios, plan
+├── scripts/demo-video.cjs        # Playwright video generator
+├── .github/workflows/ci.yml      # lint, types, tests, build, dependency + secret scans
+└── SECURITY.md                   # threat model, guarantees, known limitations
 ```
 
 ## Roadmap
 
-- [x] Core underwriting pipeline (normalize → validate → verify → review → decide)
-- [x] Fraud detection agent
-- [x] Document review agent
-- [x] Risk / decision calculation
-- [x] Voice layer (STT/TTS)
-- [x] FastAPI REST backend
-- [x] Vite + React + Tailwind frontend (light theme)
-- [x] Live voice intake in the web UI (mic → STT → transcript)
-- [x] Human-in-the-loop review for flagged cases
-- [x] Sample applicant selector (test different underwriting outcomes)
-- [x] Smart DOB normalization (understands any date format)
-- [x] Real PDF document extraction (pypdf)
-- [x] Upload real documents for testing (PDF → text → document review)
+**Shipped in v0.2** — secure by default
+- [x] Zero-setup demo mode (rule-based extractor) + LLM fallback
+- [x] Consent-gated LLM: local by default, hosted only with `LLM_ALLOW_REMOTE=true`
+- [x] API-key auth with analyst/reviewer roles, rate limits, upload and body limits, security headers
+- [x] LLM trust boundary: grounding check, LLM can only raise risk, flagged cases never auto-accept
+- [x] HMAC-chained tamper-evident audit ledger + reviewer accountability
+- [x] CI with lint, strict types, tests, dependency audits and secret scanning
+
+**Next (v0.3)**
+- [ ] Docker / docker-compose (needs verification on a Docker host)
+- [ ] Claims workflow (the third pattern in the architecture)
+- [ ] Real PII redaction / tokenization before any remote LLM call
+- [ ] Postgres option, shared rate-limit store, SSO
+- [ ] Fairness / bias monitoring on decisions
+- [ ] Reg F calling hours in the borrower's local time
+
+**Done earlier (v0.1)**: core pipeline, fraud + document review agents, risk scoring, voice layer
+(STT/TTS), FastAPI + React UI, human-in-the-loop review, sample applicants, DOB normalization, PDF upload.
 
 ## License
 
