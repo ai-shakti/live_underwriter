@@ -19,6 +19,7 @@ def main() -> None:
     host = os.getenv("API_HOST", "127.0.0.1")
     port = int(os.getenv("API_PORT", "8000"))
     security.check_startup_security(host)
+    os.environ["LU_BIND_HOST"] = host  # lets the app lifespan re-verify (inherited by reload workers)
     reload = os.getenv("API_RELOAD", "").lower() in {"1", "true", "yes"}
     uvicorn.run("live_underwriter.api:app", host=host, port=port, reload=reload)
 

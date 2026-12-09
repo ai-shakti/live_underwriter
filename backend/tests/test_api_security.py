@@ -132,7 +132,7 @@ def test_weak_or_malformed_keys_are_rejected() -> None:
 def test_startup_fails_closed_without_keys(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("API_KEYS")
     monkeypatch.delenv("ALLOW_UNAUTHENTICATED", raising=False)
-    monkeypatch.delenv("LU_LOOPBACK_ONLY", raising=False)
+    monkeypatch.delenv("LU_BIND_HOST", raising=False)
     security.check_startup_security("127.0.0.1")  # loopback: fine
     with pytest.raises(SystemExit):
         security.check_startup_security("0.0.0.0")
@@ -260,3 +260,41 @@ def test_pii_is_masked_in_logs(caplog: pytest.LogCaptureFixture) -> None:
     rec = logging.LogRecord("x", logging.INFO, "f", 1, "email %s", ("jane@example.com",), None)
     flt.filter(rec)
     assert "jane@example.com" not in rec.getMessage()
+
+
+# ---- real lifespan (regression: bind host must reach the app's own startup check) -----
+
+
+def _run_lifespan() -> None:
+    import asyncio
+
+    from live_underwriter.api import lifespan
+
+    async def _enter() -> None:
+        async with lifespan(app):
+            pass
+
+    asyncio.run(_enter())
+
+
+def test_lifespan_refuses_unknown_host_without_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("API_KEYS")
+    monkeypatch.delenv("ALLOW_UNAUTHENTICATED", raising=False)
+    monkeypatch.delenv("LU_BIND_HOST", raising=False)
+    with pytest.raises(SystemExit):
+        _run_lifespan()
+
+
+def test_lifespan_allows_loopback_entrypoint_without_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("API_KEYS")
+    monkeypatch.setenv("LU_BIND_HOST", "127.0.0.1")
+    with TestClient(app) as c:
+        assert c.get("/api/health").json()["auth_required"] is False
+
+
+def test_lifespan_refuses_loopback_claim_on_public_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("API_KEYS")
+    monkeypatch.delenv("ALLOW_UNAUTHENTICATED", raising=False)
+    monkeypatch.setenv("LU_BIND_HOST", "0.0.0.0")
+    with pytest.raises(SystemExit):
+        _run_lifespan()

@@ -98,13 +98,17 @@ def allow_unauthenticated() -> bool:
 def check_startup_security(host: str | None = None) -> None:
     """Refuse to run insecurely. Called by the server entry point and app lifespan.
 
-    ``host`` is the interface the server binds to when known. With no API keys,
-    loopback binding or ``ALLOW_UNAUTHENTICATED=true`` is required.
+    ``host`` is the interface the server binds to. The supported entry point
+    (``live-underwriter-api``) records it in ``LU_BIND_HOST`` so the app's own
+    lifespan check can see it; a server started any other way (e.g. a bare
+    ``uvicorn --host 0.0.0.0``) has no recorded host and therefore fails closed.
+    With no API keys, loopback binding or ``ALLOW_UNAUTHENTICATED=true`` is required.
     """
     configured_keys()  # validates format/strength, raises ValueError if bad
     if auth_required():
         return
-    loopback = host in {"127.0.0.1", "localhost", "::1"} or os.getenv("LU_LOOPBACK_ONLY") == "1"
+    host = host or os.getenv("LU_BIND_HOST")
+    loopback = host in {"127.0.0.1", "localhost", "::1"}
     if loopback:
         logger.warning("No API_KEYS set: open mode, reachable from this machine only.")
         return
