@@ -25,7 +25,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from fastapi import Depends, FastAPI, File, HTTPException, Path as PathParam, Query, Request, UploadFile
+from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile
+from fastapi import Path as PathParam
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -286,7 +287,7 @@ def transcribe_audio(file: UploadFile = File(...)) -> TranscribeResponse:  # noq
         # Missing optional voice dependency (faster-whisper not installed).
         logger.error("api: transcription unavailable: %s", exc)
         raise HTTPException(status_code=503, detail=str(exc)) from exc
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.error("api: transcription failed: %s", type(exc).__name__, exc_info=exc)
         raise HTTPException(status_code=500, detail="Transcription failed") from exc
     finally:
@@ -315,7 +316,7 @@ def upload_document(file: UploadFile = File(...)) -> DocumentUploadResponse:  # 
         raise HTTPException(status_code=413, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
-    except Exception as exc:  # noqa: BLE001 - malformed/encrypted/hostile PDFs
+    except Exception as exc:
         logger.error("api: document extraction failed: %s", type(exc).__name__)
         raise HTTPException(status_code=422, detail="Could not read this PDF") from exc
     finally:

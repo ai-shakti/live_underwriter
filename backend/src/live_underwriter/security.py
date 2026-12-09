@@ -377,7 +377,7 @@ class PIIMaskingFilter(logging.Filter):
         try:
             record.msg = mask_pii(record.getMessage())
             record.args = None
-        except Exception:  # noqa: BLE001 - never let logging crash the app
+        except Exception:  # noqa: BLE001, S110 - never let logging crash the app
             pass
         return True
 

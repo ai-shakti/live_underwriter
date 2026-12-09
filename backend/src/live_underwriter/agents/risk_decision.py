@@ -133,7 +133,6 @@ def risk_decision_node(state: UnderwritingState) -> dict[str, Any]:
 
     # Try LLM-powered assessment for richer rationale
     llm_rationale = ""
-    llm_key_factors: list[str] = []
     try:
         llm = get_llm()
         prompt = _RISK_PROMPT.format(
@@ -158,7 +157,6 @@ def risk_decision_node(state: UnderwritingState) -> dict[str, Any]:
                 llm_score = rule_score
             llm_score = min(100.0, max(0.0, llm_score))
             llm_rationale = sanitize_text(data.get("rationale", ""))
-            llm_key_factors = data.get("key_factors", [])
 
             # Blend LLM score with rule score (weighted average), but the LLM may
             # only RAISE risk: a manipulated or hallucinating model can never

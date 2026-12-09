@@ -135,9 +135,9 @@ def test_startup_fails_closed_without_keys(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.delenv("LU_LOOPBACK_ONLY", raising=False)
     security.check_startup_security("127.0.0.1")  # loopback: fine
     with pytest.raises(SystemExit):
-        security.check_startup_security("0.0.0.0")  # noqa: S104 - asserting refusal
+        security.check_startup_security("0.0.0.0")
     monkeypatch.setenv("ALLOW_UNAUTHENTICATED", "true")
-    security.check_startup_security("0.0.0.0")  # noqa: S104 - explicit opt-out
+    security.check_startup_security("0.0.0.0")
 
 
 # ---- limits -----------------------------------------------------------------

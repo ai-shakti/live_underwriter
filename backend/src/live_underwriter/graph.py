@@ -21,7 +21,6 @@ from live_underwriter.agents import (
     validate_node,
     verify_policy_node,
 )
-from live_underwriter.agents._helpers import append_audit
 from live_underwriter.state import UnderwritingState
 
 

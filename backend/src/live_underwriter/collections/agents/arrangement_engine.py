@@ -25,7 +25,7 @@ def arrangement_engine_node(state: CollectionsState) -> dict[str, Any]:
         if hardship.hardship_type in ("medical", "job_loss"):
             arr_type = "forbearance"
             duration = 6
-            monthly = 0  # No payment during forbearance
+            monthly = 0.0  # No payment during forbearance
         elif hardship.hardship_type == "natural_disaster":
             arr_type = "modification"
             duration = 12

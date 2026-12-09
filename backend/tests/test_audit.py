@@ -58,7 +58,7 @@ def test_attacker_without_key_cannot_forge_a_valid_chain(ledger: AuditLedger) ->
     rows = con.execute("SELECT id, case_id, stage, payload FROM audit_chain ORDER BY id").fetchall()
     prev = GENESIS
     for rid, case_id, stage, payload in rows:  # attacker re-hashes everything
-        mac = hashlib.sha256("\x1f".join((prev, case_id, stage, payload)).encode()).hexdigest()
+        mac = hashlib.sha256(f"{prev}\x1f{case_id}\x1f{stage}\x1f{payload}".encode()).hexdigest()
         con.execute("UPDATE audit_chain SET prev_mac=?, mac=? WHERE id=?", (prev, mac, rid))
         prev = mac
     con.commit()

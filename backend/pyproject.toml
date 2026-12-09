@@ -76,10 +76,18 @@ asyncio_mode = "auto"
 line-length = 100
 target-version = "py310"
 
+[tool.ruff.lint.per-file-ignores]
+"src/live_underwriter/data_generator.py" = ["ISC004"]  # dev-only synthetic data templates
+
 [tool.mypy]
 python_version = "3.10"
 strict = true
 # Optional voice deps are only installed with `uv sync --extra voice`.
 [[tool.mypy.overrides]]
-module = ["faster_whisper", "kokoro"]
+module = ["faster_whisper", "kokoro", "numpy", "sounddevice"]
 ignore_missing_imports = true
+
+# Synthetic-data generator is a dev-only tool; typed loosely on purpose.
+[[tool.mypy.overrides]]
+module = ["live_underwriter.data_generator"]
+ignore_errors = true

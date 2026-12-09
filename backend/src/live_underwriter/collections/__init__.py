@@ -14,7 +14,7 @@ from live_underwriter.collections.graph import build_collections_graph, compile_
 from live_underwriter.collections.state import CollectionsState
 
 __all__ = [
+    "CollectionsState",
     "build_collections_graph",
     "compile_collections_graph",
-    "CollectionsState",
 ]

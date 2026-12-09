@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 import random
-from dataclasses import dataclass, field, asdict
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Any
 
@@ -373,7 +373,7 @@ def _generate_policy(applicant: SyntheticApplicant) -> SyntheticPolicy:
 def _generate_documents(applicant: SyntheticApplicant, is_risky: bool = False) -> list[SyntheticDocument]:
     """Generate supporting documents for an applicant."""
     docs: list[SyntheticDocument] = []
-    today = date.today()
+    today = date.today()  # noqa: DTZ011
     ssn_last4 = _rng.randint(1000, 9999)
     account_last4 = _rng.randint(1000, 9999)
 

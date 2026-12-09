@@ -35,8 +35,8 @@ def borrower_intake_node(state: CollectionsState) -> dict[str, Any]:
             SystemMessage(content=_SYSTEM_PROMPT),
             HumanMessage(content=state.transcript),
         ])
-    except Exception as exc:
-        logger.error("collections: LLM call failed: %s", exc)
+    except Exception as exc:  # noqa: BLE001 - LLM errors must not break intake
+        logger.error("collections: LLM call failed (%s)", type(exc).__name__)
         return {"borrower": BorrowerInfo(), "stage": "intake"}
 
     text = str(response.content).strip()

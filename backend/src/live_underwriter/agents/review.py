@@ -83,13 +83,13 @@ def review_node(state: UnderwritingState) -> dict[str, Any]:
         match = re.search(r"\{.*\}", text, re.DOTALL)
         if match:
             data = json.loads(match.group(0))
-            flags: list[str] = data.get("flags", [])
+            llm_flags: list[str] = data.get("flags", [])
             match_quality = data.get("match_quality", "good")
             rationale = data.get("rationale", "")
             confidence = float(data.get("confidence", 0.8))
 
-            if flags:
-                logger.warning("review: LLM found %d flag(s): %s", len(flags), flags)
+            if llm_flags:
+                logger.warning("review: LLM found %d flag(s): %s", len(llm_flags), llm_flags)
                 return {
                     "stage": "review",
                     **append_audit(state, "review", f"{match_quality} match: {rationale}", "warn", confidence=confidence),
@@ -100,8 +100,8 @@ def review_node(state: UnderwritingState) -> dict[str, Any]:
                 "stage": "review",
                 **append_audit(state, "review", f"{match_quality} match: {rationale}", confidence=confidence),
             }
-    except Exception as exc:
-        logger.warning("review: LLM review failed, falling back to rule-based: %s", exc)
+    except Exception as exc:  # noqa: BLE001 - any LLM failure falls back to rules
+        logger.warning("review: LLM review failed, falling back to rule-based: %s", type(exc).__name__)
 
     # Fallback: rule-based reconciliation
     flags: list[str] = []

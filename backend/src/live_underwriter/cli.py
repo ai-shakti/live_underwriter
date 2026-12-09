@@ -77,7 +77,7 @@ def _seed_db() -> int:
 
 def _generate_data(count: int) -> int:
     """Generate synthetic data and seed the DB."""
-    from live_underwriter.data_generator import generate_dataset, _seed_db_from_dataset
+    from live_underwriter.data_generator import _seed_db_from_dataset, generate_dataset
 
     print(f"Generating {count} synthetic applicants...")
     dataset = generate_dataset(num_applicants=count)

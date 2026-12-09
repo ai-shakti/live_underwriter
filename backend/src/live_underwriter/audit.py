@@ -89,7 +89,7 @@ class AuditLedger:
         self._conn.close()
 
     def _mac(self, prev_mac: str, case_id: str, stage: str, payload: str) -> str:
-        msg = "\x1f".join((prev_mac, case_id, stage, payload)).encode()
+        msg = f"{prev_mac}\x1f{case_id}\x1f{stage}\x1f{payload}".encode()
         return hmac.new(self._key, msg, hashlib.sha256).hexdigest()
 
     def append(self, case_id: str, entries: list[dict[str, Any]]) -> str:

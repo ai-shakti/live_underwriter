@@ -49,7 +49,8 @@ def regf_compliance_node(state: CollectionsState) -> dict[str, Any]:
             flags.append(f"Reg F: {channel} contact limit reached ({count}/{limit} per week)")
 
     # 2. Check calling hours
-    current_hour = datetime.now().hour
+    # TODO(compliance): Reg F hours apply in the BORROWER's local time zone.
+    current_hour = datetime.now().hour  # noqa: DTZ005
     if current_hour < _CALLING_HOURS_START or current_hour >= _CALLING_HOURS_END:
         flags.append(f"Reg F: Outside calling hours ({_CALLING_HOURS_START}:00-{_CALLING_HOURS_END}:00)")
 

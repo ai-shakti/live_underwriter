@@ -53,7 +53,6 @@ def test_data_quality_gate_insufficient() -> None:
 def test_data_quality_gate_complete() -> None:
     """All required fields should route to complete."""
     from live_underwriter.graph import _data_quality_gate
-
     from live_underwriter.state import ApplicantInfo
 
     state = UnderwritingState(
@@ -93,7 +92,6 @@ def test_risk_gate_auto_accept() -> None:
 def test_risk_gate_escalate_with_fraud_flags() -> None:
     """Fraud flags should route to escalate."""
     from live_underwriter.graph import _risk_gate
-
     from live_underwriter.state import RiskAssessment
 
     state = UnderwritingState(
