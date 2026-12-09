@@ -519,7 +519,14 @@ export default function App() {
                 <li key={r.id} className="rounded-lg border border-slate-200 p-4">
                   <div className="flex items-center justify-between">
                     <div>
-                      <p className="text-sm font-semibold text-slate-800">{r.applicant_name}</p>
+                      <p className="text-sm font-semibold text-slate-800">
+                        {r.applicant_name}
+                        {r.kind === "claims" && (
+                          <span className="ml-2 rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-[10px] font-medium text-sky-700">
+                            Claim
+                          </span>
+                        )}
+                      </p>
                       <p className="text-xs text-slate-500">
                         {r.policy_number ?? "No policy"} · AI: {r.ai_decision} · Risk {r.risk_score} ({r.risk_level})
                       </p>

@@ -70,6 +70,7 @@ def remote(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         "live_underwriter.agents.review.get_llm",
         "live_underwriter.agents.risk_decision.get_llm",
         "live_underwriter.collections.agents.borrower_intake.get_llm",
+        "live_underwriter.claims.agents.get_llm",
     ):
         monkeypatch.setattr(target, lambda rec=rec: rec)
     db = UnderwritingDB()
@@ -104,6 +105,21 @@ def test_collections_sends_no_raw_pii(remote: list[str]) -> None:
     _assert_clean(remote)
     b = result["borrower"]
     assert (b.full_name, b.loan_number) == ("Jane Doe", "LN-5001")
+
+
+CLAIM = (
+    "My name is Jane Doe, policy POL-1001, email jane.doe@example.com, phone 555-123-4567. "
+    "A pipe burst, it happened on 2026-12-05, damage of $3,200. I live at 42 Maple Street, Austin, TX 78701."
+)
+
+
+def test_claims_sends_no_raw_pii(remote: list[str]) -> None:
+    from live_underwriter.claims import compile_claims_graph
+    from live_underwriter.claims.state import ClaimsState
+
+    result = ClaimsState.model_validate(compile_claims_graph().invoke(ClaimsState(transcript=CLAIM)))
+    _assert_clean(remote)
+    assert (result.claim.full_name, result.claim.policy_number) == ("Jane Doe", "POL-1001")
 
 
 # ---- the choke point -----------------------------------------------------------
