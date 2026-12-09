@@ -192,7 +192,9 @@ def test_cli_transcript_runs(capsys: pytest.CaptureFixture, tmp_path: Path) -> N
         code = main(["--transcript", "Jane Doe policy POL-1001 coverage 500000"])
         assert code == 0
         out = capsys.readouterr().out
-        assert "Decision: accept" in out
+        # No income was stated, so the deterministic baseline is "medium" risk. The
+        # mocked LLM says "low", but the LLM may only raise risk -> human review.
+        assert "Decision: review" in out
         assert "Audit trail:" in out
     finally:
         monkeypatch.undo()

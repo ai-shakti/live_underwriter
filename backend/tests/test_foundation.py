@@ -36,7 +36,7 @@ def test_logging_writes_to_file(tmp_path: Path) -> None:
 
 # ---- LLM config ----
 def test_llm_settings_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
-    for var in ("OLLAMA_BASE_URL", "OLLAMA_API_KEY", "OLLAMA_MODEL"):
+    for var in ("LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL", "OLLAMA_BASE_URL", "OLLAMA_API_KEY", "OLLAMA_MODEL"):
         monkeypatch.delenv(var, raising=False)
     s = llm_settings()
     assert s["base_url"] == "http://localhost:11434/v1"
