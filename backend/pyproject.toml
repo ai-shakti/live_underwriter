@@ -45,6 +45,7 @@ dependencies = [
     "python-multipart>=0.0.9",
     "pydantic-settings>=2.0.0",
     "pypdf>=6.21.4",
+    "tzdata>=2024.1",  # zoneinfo data for Windows / slim containers
 ]
 
 [project.optional-dependencies]

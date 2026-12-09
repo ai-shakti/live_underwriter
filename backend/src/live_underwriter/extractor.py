@@ -16,8 +16,12 @@ trigger catastrophic backtracking.
 from __future__ import annotations
 
 import re
+from typing import TYPE_CHECKING
 
 from live_underwriter.state import ApplicantInfo
+
+if TYPE_CHECKING:  # imported lazily at runtime: the collections package imports this module
+    from live_underwriter.collections.state import BorrowerInfo
 
 _NAME_WORD = r"[A-Z][A-Za-z'’-]{1,24}"
 _NAME = rf"{_NAME_WORD}(?:\s+{_NAME_WORD}){{0,3}}"
@@ -39,6 +43,12 @@ _OCCUPATION_RE = re.compile(
 _MONEY = r"\$?\s*(\d[\d,]*(?:\.\d+)?)\s*(k|m|million|thousand)?\b"
 _COVERAGE_RE = re.compile(rf"(?i)\bcoverage(?:\s+amount)?(?:\s+of|\s+is)?\s*:?\s*{_MONEY}")
 _INCOME_RE = re.compile(rf"(?i)\b(?:annual\s+)?income(?:\s+of|\s+is)?\s*:?\s*{_MONEY}")
+
+_LOAN_RE = re.compile(r"\b((?:LN|LOAN|ACC|AC)-\d{3,10})\b", re.IGNORECASE)
+_LOAN_LOOSE_RE = re.compile(r"(?i)\bloan\s*(?:number|no\.?|#)?\s*:?\s*(\d{3,10})\b")
+_BALANCE_RE = re.compile(rf"(?i)\b(?:outstanding\s+)?balance(?:\s+of|\s+is)?\s*:?\s*{_MONEY}")
+_OWE_RE = re.compile(rf"(?i)\bowe\s+{_MONEY}")
+_PAYMENT_RE = re.compile(rf"(?i)\b(?:monthly\s+)?payment(?:\s+of|\s+is)?\s*:?\s*{_MONEY}")
 
 _MULTIPLIERS = {"k": 1_000.0, "thousand": 1_000.0, "m": 1_000_000.0, "million": 1_000_000.0}
 
@@ -81,6 +91,54 @@ def extract_applicant(transcript: str) -> ApplicantInfo:
         occupation=job_match.group(1).strip() if job_match else None,
     )
     return applicant
+
+
+def extract_borrower(transcript: str) -> BorrowerInfo:
+    """Extract borrower fields (collections intake) using patterns only."""
+    from live_underwriter.collections.state import BorrowerInfo
+
+    base = extract_applicant(transcript)
+    text = transcript or ""
+    loan_match = _LOAN_RE.search(text)
+    loan = loan_match.group(1).upper() if loan_match else None
+    if loan is None:
+        loose = _LOAN_LOOSE_RE.search(text)
+        loan = loose.group(1) if loose else None
+    balance = _money(_BALANCE_RE.search(text)) or _money(_OWE_RE.search(text))
+    return BorrowerInfo(
+        full_name=base.full_name,
+        date_of_birth=base.date_of_birth,
+        email=base.email,
+        phone=base.phone,
+        loan_number=loan,
+        outstanding_balance=balance,
+        monthly_payment=_money(_PAYMENT_RE.search(text)),
+        occupation=base.occupation,
+        annual_income=base.annual_income,
+    )
+
+
+def ungrounded_borrower_fields(borrower: BorrowerInfo, transcript: str) -> list[str]:
+    """Same grounding rule as :func:`ungrounded_fields`, for the collections borrower."""
+    shim = ApplicantInfo(
+        full_name=borrower.full_name,
+        email=borrower.email,
+        phone=borrower.phone,
+        occupation=borrower.occupation,
+        annual_income=borrower.annual_income,
+    )
+    bad = ungrounded_fields(shim, transcript)
+    lowered = transcript.lower()
+    if borrower.loan_number and "".join(c for c in str(borrower.loan_number).lower() if c.isalnum()) not in "".join(
+        c for c in lowered if c.isalnum()
+    ):
+        bad.append("loan_number")
+    mentioned = _numbers_in(transcript)
+    for field in ("outstanding_balance", "monthly_payment"):
+        value = getattr(borrower, field)
+        if value is not None and not any(abs(value - n) < 0.5 for n in mentioned):
+            bad.append(field)
+    return bad
 
 
 def _digits(value: str) -> str:

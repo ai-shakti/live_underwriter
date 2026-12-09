@@ -37,15 +37,9 @@ def build_collections_graph() -> StateGraph[CollectionsState]:
     graph.set_entry_point("borrower_intake")
     graph.add_edge("borrower_intake", "regf_compliance")
 
-    # Compliance gate
-    graph.add_conditional_edges(
-        "regf_compliance",
-        _compliance_gate,
-        {
-            "continue": "hardship_triage",
-            "blocked": END,
-        },
-    )
+    # A compliance block does not end the workflow: the arrangement is still computed
+    # and `execution` DEFERS the contact (it never logs a completed contact under a block).
+    graph.add_edge("regf_compliance", "hardship_triage")
 
     # Hardship gate
     graph.add_conditional_edges(
@@ -62,13 +56,6 @@ def build_collections_graph() -> StateGraph[CollectionsState]:
     graph.add_edge("execution", END)
 
     return graph
-
-
-def _compliance_gate(state: CollectionsState) -> str:
-    """Route based on compliance flags."""
-    if any("blocked" in f.lower() for f in state.compliance_flags):
-        return "blocked"
-    return "continue"
 
 
 def _hardship_gate(state: CollectionsState) -> str:

@@ -28,12 +28,14 @@ from __future__ import annotations
 import ipaddress
 import os
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlparse
 
 from dotenv import load_dotenv
 from langchain_openai import ChatOpenAI
 from pydantic import SecretStr
 
+from live_underwriter import pii
 from live_underwriter.logging_conf import get_logger
 
 logger = get_logger(__name__)
@@ -137,8 +139,36 @@ def describe_llm() -> str:
     return f"local LLM (model={model}); no data leaves this machine"
 
 
-def get_llm(**overrides: str) -> ChatOpenAI:
-    """Build a ChatOpenAI client, or raise :class:`LLMUnavailableError` in demo mode."""
+class PIIBlockedError(RuntimeError):
+    """A remote LLM call was refused because the text still contained raw PII."""
+
+
+class _GuardedLLM:
+    """Wraps the real client. In ``remote`` mode it refuses to send raw PII.
+
+    This is the single choke point for every remote call: callers are expected to
+    pseudonymize first (``redact.protect``); if one forgets, an email, phone or SSN
+    pattern still cannot leave the machine.
+    """
+
+    def __init__(self, inner: ChatOpenAI) -> None:
+        self._inner = inner
+
+    def invoke(self, messages: Any, *args: Any, **kwargs: Any) -> Any:
+        if llm_mode() == "remote":
+            for message in messages:
+                kinds = pii.find_pii(str(getattr(message, "content", message)))
+                if kinds:
+                    logger.error("llm: remote call blocked, outgoing text still contained %s", kinds)
+                    raise PIIBlockedError(f"refusing to send raw PII ({', '.join(kinds)}) to a remote LLM")
+        return self._inner.invoke(messages, *args, **kwargs)
+
+    def __getattr__(self, name: str) -> Any:  # delegate everything else
+        return getattr(self._inner, name)
+
+
+def get_llm(**overrides: str) -> Any:
+    """Build a guarded client, or raise :class:`LLMUnavailableError` in demo mode."""
     mode = llm_mode()
     if mode == "demo":
         raise LLMUnavailableError(describe_llm())
@@ -154,4 +184,4 @@ def get_llm(**overrides: str) -> ChatOpenAI:
         max_retries=1,
     )
     logger.info("LLM ready: model=%s mode=%s", settings["model"], mode)
-    return llm
+    return _GuardedLLM(llm)

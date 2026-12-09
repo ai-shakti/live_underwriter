@@ -13,6 +13,7 @@ from live_underwriter.dates import normalize_dob
 from live_underwriter.extractor import extract_applicant, ungrounded_fields
 from live_underwriter.llm import LLMUnavailableError, get_llm
 from live_underwriter.logging_conf import get_logger
+from live_underwriter.redact import protect
 from live_underwriter.state import ApplicantInfo, UnderwritingState
 
 logger = get_logger(__name__)
@@ -76,7 +77,6 @@ def normalize_node(state: UnderwritingState) -> dict[str, Any]:
         }
 
     transcript = state.transcript
-    framed = f"<transcript>\n{transcript}\n</transcript>"
     applicant: ApplicantInfo
     engine = "llm"
     audit_notes: list[str] = []
@@ -92,11 +92,15 @@ def normalize_node(state: UnderwritingState) -> dict[str, Any]:
         applicant = extract_applicant(transcript)
         engine = "rules"
     else:
+        # Remote LLM only: pseudonymize identifying values first (no-op otherwise).
+        hint = extract_applicant(transcript)
+        prot = protect(transcript, names=[hint.full_name], identifiers=[hint.policy_number])
+        framed = f"<transcript>\n{prot.text}\n</transcript>"
+        system_prompt = _SYSTEM_PROMPT + prot.system_note
         try:
-            response = llm.invoke(
-                [SystemMessage(content=_SYSTEM_PROMPT), HumanMessage(content=framed)]
-            )
+            response = llm.invoke([SystemMessage(content=system_prompt), HumanMessage(content=framed)])
             applicant = _parse_applicant(str(response.content))
+            prot.restore_model(applicant)
         except Exception as exc:  # noqa: BLE001 - LLM/connection errors must not break intake
             logger.error("normalize: LLM call failed (%s); using rule-based extractor", type(exc).__name__)
             applicant = extract_applicant(transcript)
@@ -111,13 +115,14 @@ def normalize_node(state: UnderwritingState) -> dict[str, Any]:
                 response = llm.invoke(
                     [
                         SystemMessage(
-                            content=_SYSTEM_PROMPT
+                            content=system_prompt
                             + "\nRespond with ONLY valid JSON. No prose, no markdown, no comments."
                         ),
                         HumanMessage(content=framed),
                     ]
                 )
                 applicant = _parse_applicant(str(response.content))
+                prot.restore_model(applicant)
             except Exception as exc:  # noqa: BLE001
                 logger.error("normalize: retry LLM call failed (%s)", type(exc).__name__)
 
