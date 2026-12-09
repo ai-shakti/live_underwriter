@@ -75,10 +75,10 @@ def regf_compliance_node(state: CollectionsState) -> dict[str, Any]:
             blocks.append(f"House policy: {channel} contact limit reached ({count}/{limit} per 7 days)")
 
     # 2. Calling hours in the borrower's LOCAL time (all zones the location spans)
-    state_code = ct.parse_state(state.borrower.address, state.transcript)
-    zones = ct.zones_for(state_code)
+    codes = ct.parse_states(state.borrower.address, state.transcript)
+    zones = ct.zones_for_states(codes)
     bad = ct.violating_zones(now, zones)
-    location = state_code or "unknown location (checked Eastern and Pacific)"
+    location = "/".join(codes) if codes else "unknown location (checked Eastern and Pacific)"
     if bad:
         blocks.append(
             f"Reg F 12 CFR 1006.6(b)(1)(i): outside 8:00-21:00 local time for {location} "

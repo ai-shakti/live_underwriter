@@ -163,8 +163,12 @@ class _GuardedLLM:
                     raise PIIBlockedError(f"refusing to send raw PII ({', '.join(kinds)}) to a remote LLM")
         return self._inner.invoke(messages, *args, **kwargs)
 
-    def __getattr__(self, name: str) -> Any:  # delegate everything else
-        return getattr(self._inner, name)
+    def __getattr__(self, name: str) -> Any:
+        # Deliberately NOT delegating: stream/batch/ainvoke/with_structured_output would
+        # reach the model without the PII check. Add a guarded method here if one is needed.
+        raise AttributeError(
+            f"{name!r} is not available on the guarded LLM client; only invoke() is guarded and exposed"
+        )
 
 
 def get_llm(**overrides: str) -> Any:

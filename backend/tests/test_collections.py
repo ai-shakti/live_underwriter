@@ -171,3 +171,21 @@ def test_intake_drops_values_the_model_invented(monkeypatch: pytest.MonkeyPatch)
 def test_borrower_extractor_phrasings() -> None:
     b = extract_borrower("Balance of 8000 on loan number 77123")
     assert (b.loan_number, b.outstanding_balance) == ("77123", 8000.0)
+
+
+# ---- daylight saving time and multiple addresses ------------------------------------
+
+
+def test_daylight_saving_time_is_applied() -> None:
+    july = lambda h: datetime(2026, 7, 9, h, tzinfo=timezone.utc).isoformat()
+    assert run(NY, july(12))["compliance_blocks"] == []  # 08:00 EDT: allowed in summer ...
+    assert run(NY, utc(12))["compliance_blocks"] != []  # ... the same UTC hour is 07:00 EST in winter
+    assert run(NY, july(11))["compliance_blocks"] != []  # 07:00 EDT
+
+
+def test_every_state_in_the_text_must_be_inside_the_window() -> None:
+    moved = "Tom Reyes, loan LN-5001, owe $9,000. I moved from Seattle, WA 98101 to Albany, NY 12207."
+    assert ct.parse_states(moved) == ["WA", "NY"]
+    # 16:00 UTC = 08:00 PST (ok) and 11:00 EST (ok); 14:00 UTC = 06:00 PST -> blocked even though 09:00 ET is fine.
+    assert run(moved, utc(16))["compliance_blocks"] == []
+    assert run(moved, utc(14))["compliance_blocks"] != []

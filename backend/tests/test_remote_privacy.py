@@ -179,3 +179,114 @@ def test_same_value_gets_the_same_token_and_unknown_tokens_stay_unmapped(monkeyp
     assert len(set(tokens)) < len(tokens)  # repeats reuse one token
     assert p.restore_text("PII_ffffffff") == "PII_ffffffff"  # invented token -> grounding drops it later
     assert "Lee" not in p.text
+
+
+# ---- the guard exposes ONLY invoke() ---------------------------------------------
+
+
+@pytest.mark.parametrize("method", ["stream", "astream", "ainvoke", "batch", "with_structured_output", "bind_tools"])
+def test_guard_does_not_expose_unguarded_methods(monkeypatch: pytest.MonkeyPatch, method: str) -> None:
+    monkeypatch.setattr("live_underwriter.llm.llm_mode", lambda: "remote")
+    inner = _Inner()
+    inner.__dict__[method] = lambda *a, **k: pytest.fail(f"{method} reached the remote client")
+    guard = _GuardedLLM(inner)  # type: ignore[arg-type]
+    with pytest.raises(AttributeError):
+        getattr(guard, method)
+
+
+# ---- the REAL path: real mode detection + real guard, only the network client is faked ------
+
+
+class _RealPathRecorder(_Recorder):
+    """Like _Recorder, but reads numbers (which are never tokenized) from the prompt too."""
+
+    def invoke(self, messages):
+        import json
+
+        text = "\n".join(str(m.content) for m in messages)
+        self.sent.append(text)
+        first = lambda pattern: (re.search(pattern, text) or [None, None])[1]
+        data = {
+            "full_name": first(r"name is (PII_[0-9a-f]{8})"),
+            "date_of_birth": first(r"born (PII_[0-9a-f]{8})"),
+            "policy_number": first(r"policy (PII_[0-9a-f]{8})"),
+            "loan_number": first(r"loan (PII_[0-9a-f]{8})"),
+            "coverage_amount": float(first(r"coverage (\d+)") or 0) or None,
+            "annual_income": float(first(r"income (\d+)") or 0) or None,
+            "outstanding_balance": 12500 if "owe" in text else None,
+            "monthly_payment": 450 if "payment" in text else None,
+            "claimed_amount": 3200 if "damage" in text else None,
+            "loss_date": "2026-12-05" if "2026-12-05" in text else None,
+            "loss_type": "water" if "pipe" in text else None,
+        }
+        return type("R", (), {"content": json.dumps({k: v for k, v in data.items() if v is not None})})()
+
+
+@pytest.fixture()
+def real_remote(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """llm_mode() is genuinely 'remote' (consented); only the ChatOpenAI network client is replaced."""
+    from live_underwriter import llm as llm_module
+
+    sent: list[str] = []
+    monkeypatch.delenv("LLM_MODE", raising=False)
+    monkeypatch.setenv("LLM_BASE_URL", "https://ollama.com/v1")
+    monkeypatch.setenv("LLM_API_KEY", "test-key-not-real")
+    monkeypatch.setenv("LLM_ALLOW_REMOTE", "true")
+    assert llm_module.llm_mode() == "remote"
+    monkeypatch.setattr("live_underwriter.llm.ChatOpenAI", lambda **kwargs: _RealPathRecorder(sent))
+    db = UnderwritingDB()
+    seed_database(db)
+    db.close()
+    return sent
+
+
+def _pii_of(transcript: str) -> list[str]:
+    values = re.findall(r"name is ([A-Za-z ]+?),", transcript)
+    values += [part for name in values for part in name.split()]
+    values += re.findall(r"born (\d{4}-\d{2}-\d{2})", transcript) + re.findall(r"policy (POL-\d+)", transcript)
+    return values
+
+
+def _assert_llm_was_used_and_clean(sent: list[str], trail, pii: list[str]) -> None:
+    blob = "\n".join(sent)
+    for value in pii:  # whole-word match ("Person" must not trip on the word "Personal")
+        assert not re.search(rf"(?<![A-Za-z0-9]){re.escape(value)}(?![A-Za-z0-9])", blob), (
+            f"raw PII reached the (fake) remote client: {value!r}"
+        )
+    details = " | ".join(e.detail for e in trail)
+    assert "engine=llm" in details, f"intake did not go through the LLM: {details}"
+    assert "LLM unavailable" not in details, "the guard blocked (or the call failed) on a legitimate prompt"
+
+
+def test_real_path_all_underwriting_samples(real_remote: list[str]) -> None:
+    from live_underwriter.samples import SAMPLES
+
+    for sample in SAMPLES:
+        real_remote.clear()
+        result = compile_graph().invoke(UnderwritingState(transcript=sample["transcript"]))
+        _assert_llm_was_used_and_clean(real_remote, result["audit_trail"], _pii_of(sample["transcript"]))
+        if result["stage"] == "decision":  # the risk prompt was sent too, and was clean
+            assert any("risk analyst" in m for m in real_remote)
+
+
+def test_real_path_collections_and_claims(real_remote: list[str]) -> None:
+    from live_underwriter.claims import compile_claims_graph
+    from live_underwriter.claims.state import ClaimsState
+
+    c = build_collections_graph().compile().invoke(CollectionsState(transcript=BORROWER))
+    _assert_llm_was_used_and_clean(real_remote, c["audit_trail"], PII_VALUES)
+    real_remote.clear()
+    r = ClaimsState.model_validate(compile_claims_graph().invoke(ClaimsState(transcript=CLAIM)))
+    _assert_llm_was_used_and_clean(real_remote, r.audit_trail, PII_VALUES)
+
+
+def test_dob_mismatch_detail_never_reaches_a_remote_model(real_remote: list[str]) -> None:
+    """fraud_check writes 'DOB mismatch: known <DOB from the database> vs provided <DOB>' into the flags,
+    and the risk prompt includes flags. Only the category may be sent (and the guard is the backstop)."""
+    text = "My name is Jane Doe, born 1990-01-01, policy POL-1001, coverage 500000, income 120000"
+    result = compile_graph().invoke(UnderwritingState(transcript=text))
+    assert any("DOB mismatch" in f for f in result["risk"].flags), "scenario must trigger the mismatch flag"
+    blob = "\n".join(real_remote)
+    assert "1985-04-12" not in blob and "1990-01-01" not in blob
+    risk_prompts = [m for m in real_remote if "risk analyst" in m]
+    assert risk_prompts and "DOB mismatch" in risk_prompts[0]  # the category survives, the dates do not

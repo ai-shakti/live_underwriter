@@ -56,8 +56,31 @@ def parse_state(*texts: str | None) -> str | None:
     return None
 
 
+def parse_states(*texts: str | None) -> list[str]:
+    """Every distinct state code found as ``, XX 12345`` (a borrower may mention a move)."""
+    found: list[str] = []
+    for text in texts:
+        for match in _STATE_ZIP_RE.finditer(text or ""):
+            code = match.group(1)
+            if code in STATE_ZONES and code not in found:
+                found.append(code)
+    return found
+
+
 def zones_for(state_code: str | None) -> tuple[str, ...]:
     return STATE_ZONES.get(state_code or "", UNKNOWN_LOCATION_ZONES)
+
+
+def zones_for_states(codes: list[str]) -> tuple[str, ...]:
+    """Union of the zones of every state mentioned (all must be inside the window); unknown -> ET+PT."""
+    if not codes:
+        return UNKNOWN_LOCATION_ZONES
+    zones: list[str] = []
+    for code in codes:
+        for zone in STATE_ZONES[code]:
+            if zone not in zones:
+                zones.append(zone)
+    return tuple(zones)
 
 
 def parse_now(value: str | None) -> datetime:

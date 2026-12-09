@@ -10,7 +10,7 @@ from typing import Any
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
-from live_underwriter.agents.fraud_check import _keyword_flags, _velocity_flags
+from live_underwriter.agents.fraud_check import _keyword_flags
 from live_underwriter.agents.verify_policy import _find_policy, _get_db
 from live_underwriter.audit_helpers import appended, make_entry
 from live_underwriter.claims.state import ClaimInfo, ClaimsState
@@ -154,10 +154,12 @@ def coverage_verify_node(state: ClaimsState) -> dict[str, Any]:
 
 
 def claims_fraud_check_node(state: ClaimsState) -> dict[str, Any]:
-    """Fraud heuristics: keywords, velocity, timing and size."""
+    """Fraud heuristics: keywords, timing and size."""
     claim, policy = state.claim, state.policy
     flags = list(state.flags)
-    new: list[str] = [*_keyword_flags(state.transcript), *_velocity_flags(state.transcript)]
+    # Fraud keywords only. Underwriting's "velocity" words (urgent, as soon as possible) would
+    # wrongly label a claimant whose house just burned down as suspicious.
+    new: list[str] = list(_keyword_flags(state.transcript))
     now = parse_now(state.now_utc).date()
     if claim.loss_date:
         try:
@@ -210,7 +212,7 @@ def claim_decision_node(state: ClaimsState) -> dict[str, Any]:
     limit = fast_track_limit()
     amount = state.claim.claimed_amount
     inactive = any("policy is" in f for f in flags)
-    suspicious = any(f.startswith(("high-risk keyword", "velocity", "timing", "coverage: claimant")) for f in flags)
+    suspicious = any(f.startswith(("high-risk keyword", "timing", "coverage: claimant")) for f in flags)
 
     if not flags and state.severity != "major" and amount is not None and amount <= limit:
         decision, recommendation = "fast_track", "approve"

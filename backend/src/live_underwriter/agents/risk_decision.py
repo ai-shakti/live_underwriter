@@ -14,7 +14,7 @@ from typing import Any
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from live_underwriter.agents._helpers import append_audit
-from live_underwriter.llm import LLMUnavailableError, get_llm
+from live_underwriter.llm import LLMUnavailableError, get_llm, llm_mode
 from live_underwriter.logging_conf import get_logger
 from live_underwriter.state import RiskAssessment, UnderwritingState
 
@@ -97,6 +97,20 @@ def sanitize_text(value: object, limit: int = _MAX_RATIONALE_CHARS) -> str:
     return text[:limit]
 
 
+def _flags_for_prompt(flags: list[str]) -> str:
+    """Flags as shown to the LLM.
+
+    Flag details can hold personal data (e.g. ``DOB mismatch: known 1985-04-12 vs provided ...``).
+    With a REMOTE model only the category before the first colon is sent; the full detail stays
+    local and is still used by the deterministic scoring and the audit trail.
+    """
+    if not flags:
+        return "None"
+    if llm_mode() == "remote":
+        return "; ".join(sorted({f.split(":", 1)[0].strip() for f in flags}))
+    return "; ".join(flags)
+
+
 def _level_from_score(score: float) -> str:
     if score >= 60:
         return "high"
@@ -141,7 +155,7 @@ def risk_decision_node(state: UnderwritingState) -> dict[str, Any]:
             coverage=coverage,
             premium=premium,
             policy_status=policy.status if policy else "N/A",
-            flags="; ".join(state.risk.flags) if state.risk.flags else "None",
+            flags=_flags_for_prompt(state.risk.flags),
         )
         response = llm.invoke([
             SystemMessage(content="You are an expert underwriting risk analyst. Return ONLY valid JSON."),

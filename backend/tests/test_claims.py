@@ -174,3 +174,9 @@ def test_unknown_policy_via_api_is_not_a_server_error(keys: None) -> None:
 def test_claims_input_is_bounded(keys: None) -> None:
     resp = client.post("/api/claims", json={"transcript": "x" * 10_001}, headers={"X-API-Key": ANALYST})
     assert resp.status_code == 422
+
+
+def test_urgency_words_are_not_treated_as_fraud_for_a_claimant() -> None:
+    r = run("My name is Jane Doe, policy POL-1001. Our house burned, it happened on 2026-12-05, damage $3,000. We need help as soon as possible, it's urgent.")
+    assert not any("velocity" in f for f in r.flags)
+    assert r.decision == "fast_track"
