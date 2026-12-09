@@ -77,8 +77,10 @@ jobs:
 
       # gitleaks runs as a checksum-verified binary (the official action needs a
       # paid licence for organisations). It scans commits AFTER the v0.2 baseline:
-      # an API key was committed in c2056c3 before this baseline. That key has been
-      # revoked, and rewriting public history was deliberately not done (see SECURITY.md).
+      # a credential was committed before this baseline and still lives in public git
+      # history. Rewriting history was deliberately not done; the maintainer must
+      # revoke that credential (see SECURITY.md). Test fixtures are allowlisted in
+      # .gitleaks.toml.
       - name: Secret scan (gitleaks, commits since baseline)
         env:
           GITLEAKS_VERSION: 8.30.1

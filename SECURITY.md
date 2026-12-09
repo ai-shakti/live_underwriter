@@ -55,14 +55,19 @@ vulnerability*) rather than a public issue. Include steps to reproduce and the v
   an optional extra.
 * **Docker is not provided yet** (planned): it could not be verified on the release machine.
 
-## Known incident: API key committed in git history
+## Known incident: a credential exists in public git history
 
-An Ollama Cloud API key was committed in `backend/.env.example` in commit `c2056c3` and later
-removed from the file in `573b07c`. **Removing it from the latest commit does not remove it
-from history.** Treat that key as compromised: it must be **revoked** at the provider and
-replaced. v0.2 deliberately does **not** rewrite public history (rotation fixes the actual
-risk; a force-push would break every clone and fork). CI's secret scan covers commits made
-after the v0.2 baseline (`a11e058`) so this historical finding does not block builds.
+Before v0.2, an LLM provider API key was committed in `backend/.env.example` and later
+removed from the file. **Removing a secret from the latest commit does not remove it from
+history** — anyone can still read it in older commits of this public repository.
+
+* **The maintainer must revoke that key at the provider and issue a new one.** Until that is
+  done, assume it is compromised. (This file will be updated once it is confirmed.)
+* v0.2 deliberately does **not** rewrite public history: rotation fixes the actual risk, while a
+  force-push would break every clone and fork.
+* CI's secret scan covers commits made after the v0.2 baseline (`a11e058`), so this historical
+  finding does not block builds. Test fixtures are allowlisted in `.gitleaks.toml`.
+* Lesson applied: `.env.example` now contains only placeholders and every setting is commented out.
 
 ## Hardening checklist for a real deployment
 
