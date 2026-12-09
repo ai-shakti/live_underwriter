@@ -45,7 +45,7 @@ scoring, human review, audit ledger) is the real engine.
               │                │                │
               ▼                ▼                ▼
     ┌─────────────────┐ ┌─────────────┐ ┌─────────────────┐
-    │   UNDERWRITING   │ │ CLAIMS(plan)│ │   COLLECTIONS    │
+    │   UNDERWRITING   │ │   CLAIMS    │ │   COLLECTIONS    │
     │   (Origination)  │ │ (Servicing) │ │   (Servicing)    │
     ├─────────────────┤ ├─────────────┤ ├─────────────────┤
     │ Normalize        │ │ FNOL Triage │ │ Borrower Intake  │
@@ -56,7 +56,7 @@ scoring, human review, audit ledger) is the real engine.
     └─────────────────┘ └─────────────┘ └─────────────────┘
 ```
 
-Underwriting, claims, and collections are all instances of the same pattern: **intake → normalize → validate → apply rules → decide → execute**. Underwriting and collections are implemented; **claims is planned** (the diagram shows the intended shape).
+Underwriting, claims, and collections are all instances of the same pattern: **intake → normalize → validate → apply rules → decide → execute**. All three are implemented: underwriting, collections and claims.
 
 ---
 
@@ -132,6 +132,25 @@ borrower_intake → regf_compliance → hardship_triage → arrangement_engine �
 
 ---
 
+## Claims Workflow
+
+```
+fnol_intake → coverage_verify → fraud_check → damage_estimate → claim_decision
+                     │                                              │
+              policy not found → stop                  fast_track  or  human_review
+```
+
+| Agent | Function |
+|-------|----------|
+| **FNOL Intake** | Extracts the loss from the caller's words (LLM, or rules in demo mode); values not actually said are dropped |
+| **Coverage Verify** | Policy lookup; flags lapsed/unverified policies, claimant ≠ policyholder, claim > coverage |
+| **Fraud Check** | Keywords, velocity, late reporting (>30 days), future-dated losses, claims ≥ 80% of coverage |
+| **Damage Estimate** | Severity from claim size vs coverage; settlement capped at coverage |
+| **Claim Decision** | Fast-tracks small, clean, covered claims; **everything else — including every recommended denial — goes to a human** |
+
+`POST /api/claims` runs it; flagged claims appear in the same review queue (with a *Claim* badge) and
+every step is written to the tamper-evident audit ledger. A claim is **never auto-denied**.
+
 ## Key Capabilities
 
 ### Audit Trail & Explainability
@@ -147,7 +166,7 @@ Every agent appends a timestamped `AuditEntry` with decision rationale, confiden
 
 ### Compliance Layer
 - **SCRA**: Servicemember protections with automatic rate caps
-- **Reg F**: Communication frequency limits per channel
+- **Reg F**: calling hours in the *borrower's local time* (all time zones a state spans), 7-day phone-frequency presumption, house-policy channel caps. A violation **defers the contact** — it can never end in a completed one
 - **UDAAP**: Fairness checks on transcript patterns
 - **State rules**: Jurisdiction-specific regulations (CA, NY, TX, FL, MA)
 
@@ -189,7 +208,7 @@ cp .env.example .env                 # optional; every setting has a safe defaul
 uv run live-underwriter --seed-db
 uv run live-underwriter --transcript "My name is Jane Doe, policy POL-1001, coverage 500000" --audit
 uv run live-underwriter-api          # http://127.0.0.1:8000 (loopback only by default)
-uv run python -m pytest              # 167 tests, no LLM or network needed
+uv run python -m pytest              # 260+ tests, no LLM or network needed
 ```
 
 ### Frontend
@@ -246,16 +265,18 @@ live_underwriter/
 │   │   ├── graph.py              # LangGraph state machine
 │   │   ├── state.py              # Pydantic state schema
 │   │   ├── agents/               # 9 specialist agents (normalize, validate, compliance, ...)
-│   │   ├── collections/          # Collections workflow (6 agents)
+│   │   ├── collections/          # Collections workflow (6 agents) + borrower-local Reg F hours
+│   ├── claims/               # Claims workflow (5 agents); never auto-denies
 │   │   ├── llm.py                # LLM wiring: local-first, remote needs consent, demo fallback
 │   │   ├── extractor.py          # Rule-based extractor + grounding check (anti-hallucination/injection)
+│   │   ├── redact.py / pii.py    # Pseudonymize PII before any remote LLM call (best-effort)
 │   │   ├── security.py           # Auth + roles, rate limits, body limits, headers, PII log masking
 │   │   ├── audit.py              # HMAC-chained tamper-evident audit ledger
 │   │   ├── api.py / api_server.py# FastAPI REST server (secure by default)
 │   │   ├── db.py                 # SQLite repository
 │   │   ├── data_generator.py     # Synthetic data generator
 │   │   └── cli.py                # CLI entry point
-│   └── tests/                    # 167 hermetic tests (no LLM, no network)
+│   └── tests/                    # 260+ hermetic tests (no LLM, no network)
 ├── frontend/                     # Vite + React + Tailwind
 ├── docs/                         # architecture, compliance, demo scenarios, plan
 ├── scripts/demo-video.cjs        # Playwright video generator
@@ -265,21 +286,22 @@ live_underwriter/
 
 ## Roadmap
 
-**Shipped in v0.2** — secure by default
-- [x] Zero-setup demo mode (rule-based extractor) + LLM fallback
-- [x] Consent-gated LLM: local by default, hosted only with `LLM_ALLOW_REMOTE=true`
-- [x] API-key auth with analyst/reviewer roles, rate limits, upload and body limits, security headers
-- [x] LLM trust boundary: grounding check, LLM can only raise risk, flagged cases never auto-accept
-- [x] HMAC-chained tamper-evident audit ledger + reviewer accountability
-- [x] CI with lint, strict types, tests, dependency audits and secret scanning
+**Shipped in v0.3** — correctness and privacy
+- [x] Claims workflow (the third pattern), `POST /api/claims`, human review for every non-trivial outcome
+- [x] Reg F: calling hours in the borrower's local time; blocks now actually defer contact (previously flags never blocked anything)
+- [x] Pseudonymization before any remote LLM call + a single choke point that refuses raw PII
+- [x] Collections works in demo mode, grounds extracted values and writes audit entries; first collections tests
 
-**Next (v0.3)**
+**Shipped in v0.2** — secure by default
+- [x] Zero-setup demo mode, consent-gated LLM (`LLM_ALLOW_REMOTE`), API keys + roles, rate/size limits
+- [x] LLM trust boundary (grounding check; the model can only raise risk), HMAC-chained audit ledger, CI with dependency and secret scans
+
+**Next**
 - [ ] Docker / docker-compose (needs verification on a Docker host)
-- [ ] Claims workflow (the third pattern in the architecture)
-- [ ] Real PII redaction / tokenization before any remote LLM call
+- [ ] UI for claims and collections (API only today)
 - [ ] Postgres option, shared rate-limit store, SSO
 - [ ] Fairness / bias monitoring on decisions
-- [ ] Reg F calling hours in the borrower's local time
+- [ ] Reg F "no call within 7 days after a conversation" prong
 
 **Done earlier (v0.1)**: core pipeline, fraud + document review agents, risk scoring, voice layer
 (STT/TTS), FastAPI + React UI, human-in-the-loop review, sample applicants, DOB normalization, PDF upload.

@@ -20,6 +20,7 @@ vulnerability*) rather than a public issue. Include steps to reproduce and the v
 |---|---|
 | Anyone on the network reads or approves cases | API keys with `analyst` / `reviewer` roles on every data route; constant-time comparison; failed-auth throttling; the server **refuses to start** unauthenticated on a non-loopback interface |
 | Applicant data sent to a third party unknowingly | Local LLM by default. A remote endpoint is refused (falls back to rules) unless `LLM_ALLOW_REMOTE=true`; the active mode is shown in `/api/health` and the UI badge |
+| Personal data reaching a hosted LLM | With a remote model, identifying values (names, emails, phones, SSNs, DOBs, addresses, policy/loan numbers) are replaced by random per-request tokens before sending and mapped back by exact token. **A single choke point (`llm.get_llm`) refuses any remote call whose text still contains an email, phone or SSN pattern.** Best-effort: see limitations |
 | Prompt injection via transcript / documents | Input framed as untrusted data; **grounding check** drops any extracted value not actually present in the transcript; the LLM can only **raise** risk, never lower it; flagged cases can never auto-accept; model text is sanitised, length-capped and always sits behind a deterministic summary; applicant identity is not sent to the risk prompt |
 | Malicious uploads (oversized, wrong type, PDF bombs) | Size caps enforced while streaming, extension **and** magic-byte checks, 50-page / 100k-char caps, server-chosen temp names, sanitised display filenames, encrypted PDFs refused, `pypdf` kept current |
 | DoS / abuse | Per-caller rate limits (stricter on LLM-backed routes), body-size limits, bounded input schemas, LLM request timeout |
@@ -49,8 +50,21 @@ vulnerability*) rather than a public issue. Include steps to reproduce and the v
   changing `API_KEYS` and restarting.
 * **Prompt-injection defence is layered, not absolute.** An LLM can still produce a misleading
   *rationale* (clearly labelled as an "analyst note") — it cannot change the decision rules.
-* **Compliance logic is illustrative.** SCRA / Reg F / UDAAP checks are simplified. Reg F calling
-  hours must be evaluated in the borrower's local time; the current check uses server time.
+* **Pseudonymization is best-effort, not a guarantee.** It recognises identifiers by pattern and
+  learns names from the rule-based extractor and relationship phrases ("my wife Sarah", "Mr. Lee").
+  A name the rules cannot recognise can still reach a hosted model, and free text (an occupation, a
+  claim description) is sent as written. If that is unacceptable, keep the LLM local or in demo mode.
+  With a remote model the underwriting *review* step uses rules only (nickname matching needs real names).
+* **Compliance logic is illustrative, not legal advice.** Reg F calling hours (12 CFR 1006.6(b)(1)(i)) are
+  evaluated in the **borrower's local time**: every time zone the borrower's state spans must be inside
+  8:00–21:00; the state is only trusted from a `, XX 12345` address pattern; otherwise Eastern *and* Pacific
+  must both be inside the window (Alaska/Hawaii are not covered by that fallback). The phone-frequency
+  presumption (12 CFR 1006.14(b)(2), more than 7 calls in 7 days) is enforced, but the "no call within 7 days
+  after a conversation" prong is **not**. Per-channel caps are configurable **house policy**, not law.
+  SCRA is a keyword check, not a DMDC lookup. UDAAP is pattern-based.
+* **Claims are decision *support*.** The workflow never denies a claim and only fast-tracks small, clean,
+  covered ones (`CLAIMS_FAST_TRACK_LIMIT`, default $5,000); every other outcome, including each
+  recommended denial, goes to a human reviewer. Loss/damage estimation is a size heuristic, not an adjuster.
 * **Voice (STT/TTS) models** run locally but are third-party code with their own risks; they are
   an optional extra.
 * **Docker is not provided yet** (planned): it could not be verified on the release machine.

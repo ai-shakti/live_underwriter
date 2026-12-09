@@ -49,7 +49,7 @@ logger = get_logger(__name__)
 
 setup_logging()
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 MAX_TRANSCRIPT_CHARS = 10_000
 MAX_DOCUMENTS = 5
 MAX_DOC_CHARS = 100_000
