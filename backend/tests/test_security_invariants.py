@@ -49,7 +49,7 @@ def test_demo_scenarios_without_llm(sample: dict) -> None:
     want = EXPECTED[sample["id"]]
     if want == "rejected-at-policy-gate":  # unverified policy stops the pipeline early
         assert result["stage"] == "verify_policy"
-        assert decision is None
+        assert result.get("decision") is None
     else:
         assert decision == want, (sample["id"], decision, risk.flags)
 
