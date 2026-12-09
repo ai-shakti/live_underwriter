@@ -13,6 +13,7 @@ Tables:
 
 from __future__ import annotations
 
+import os
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -22,7 +23,8 @@ from live_underwriter.logging_conf import get_logger
 logger = get_logger(__name__)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_DB_PATH = PROJECT_ROOT / "data" / "underwriting.db"
+# ``UNDERWRITING_DB_PATH`` lets containers mount a volume and keeps tests off real data.
+DEFAULT_DB_PATH = Path(os.getenv("UNDERWRITING_DB_PATH") or PROJECT_ROOT / "data" / "underwriting.db")
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS policies (

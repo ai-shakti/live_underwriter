@@ -8,6 +8,8 @@ Endpoints (all but ``/api/health`` require an API key when ``API_KEYS`` is set):
     POST /api/documents/upload            — PDF -> text for document review
     GET  /api/reviews[/{id}]              — human-review queue
     POST /api/reviews/{id}/resolve        — approve/decline (``reviewer`` role)
+    GET  /api/cases/{id}/audit            — persisted, tamper-evident audit trail
+    GET  /api/audit/verify                — verify the audit chain (``reviewer`` role)
     GET  /api/policies/{number}           — policy lookup
 
 Security controls live in :mod:`live_underwriter.security`; see ``SECURITY.md``.
@@ -18,6 +20,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -29,6 +32,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from live_underwriter import security
+from live_underwriter.audit import AuditLedger
 from live_underwriter.db import UnderwritingDB, seed_database
 from live_underwriter.graph import compile_graph
 from live_underwriter.llm import describe_llm, llm_mode
@@ -132,6 +136,7 @@ class UnderwriteRequest(BaseModel):
 class UnderwriteResponse(BaseModel):
     """Response body for the underwrite endpoint."""
 
+    case_id: str = ""
     stage: str
     decision: str | None
     risk_score: float
@@ -357,7 +362,13 @@ def underwrite(req: UnderwriteRequest) -> UnderwriteResponse:
     if needs_review:
         _create_review_for_result(applicant, policy, risk)
 
+    # Persist the decision trail to the tamper-evident ledger.
+    case_id = uuid.uuid4().hex
+    trail = [e.model_dump() for e in result.get("audit_trail", [])]
+    _persist_audit(case_id, trail)
+
     return UnderwriteResponse(
+        case_id=case_id,
         stage=result.get("stage", "intake"),
         decision=result.get("decision"),
         risk_score=risk.risk_score if risk else 0.0,
@@ -366,8 +377,16 @@ def underwrite(req: UnderwriteRequest) -> UnderwriteResponse:
         flags=risk.flags if risk else [],
         applicant=applicant.model_dump() if applicant else {},
         policy=policy.model_dump() if policy else None,
-        audit_trail=[e.model_dump() for e in result.get("audit_trail", [])],
+        audit_trail=trail,
     )
+
+
+def _persist_audit(case_id: str, entries: list[dict[str, Any]]) -> None:
+    ledger = AuditLedger()
+    try:
+        ledger.append(case_id, entries)
+    finally:
+        ledger.close()
 
 
 def _create_review_for_result(
@@ -445,12 +464,40 @@ def resolve_review(
                 raise HTTPException(status_code=404, detail=f"Review {review_id} not found")
             raise HTTPException(status_code=409, detail="Review already resolved")
         logger.info("api: review #%s %s by %s", review_id, req.status, principal.name)
+        _persist_audit(
+            f"review-{review_id}",
+            [{"stage": "human_review", "detail": f"{req.status} by {principal.name}", "outcome": "ok",
+              "note": note or ""}],
+        )
         row = db.get_review(review_id)
         if row is None:
             raise HTTPException(status_code=500, detail="Review disappeared after resolve")
         return _to_review_response(row)
     finally:
         db.close()
+
+
+@app.get("/api/cases/{case_id}/audit", dependencies=_LIGHT)
+def case_audit(case_id: Annotated[str, PathParam(pattern=r"^[A-Za-z0-9-]{1,64}$")]) -> list[dict[str, Any]]:
+    """Return the persisted, MAC-chained audit trail for one case."""
+    ledger = AuditLedger()
+    try:
+        trail = ledger.trail(case_id)
+    finally:
+        ledger.close()
+    if not trail:
+        raise HTTPException(status_code=404, detail="Case not found")
+    return trail
+
+
+@app.get("/api/audit/verify", dependencies=[Depends(security.require_reviewer), Depends(security.rate_limit_default)])
+def verify_audit() -> dict[str, Any]:
+    """Recompute the whole audit chain; reports the first tampered row, if any."""
+    ledger = AuditLedger()
+    try:
+        return ledger.verify()
+    finally:
+        ledger.close()
 
 
 @app.get("/api/policies/{policy_number}", dependencies=_LIGHT)
