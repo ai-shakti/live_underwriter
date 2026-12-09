@@ -28,6 +28,7 @@ export interface PolicyRecord {
 }
 
 export interface UnderwriteResponse {
+  case_id?: string;
   stage: string;
   decision: string | null;
   risk_score: number;
@@ -50,6 +51,7 @@ export interface Review {
   flags: string[];
   status: "pending" | "approved" | "declined";
   reviewer_note: string | null;
+  reviewed_by?: string | null;
   created_at: string;
   reviewed_at: string | null;
 }
