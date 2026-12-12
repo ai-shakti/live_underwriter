@@ -373,7 +373,7 @@ def _generate_policy(applicant: SyntheticApplicant) -> SyntheticPolicy:
 def _generate_documents(applicant: SyntheticApplicant, is_risky: bool = False) -> list[SyntheticDocument]:
     """Generate supporting documents for an applicant."""
     docs: list[SyntheticDocument] = []
-    today = date.today()  # noqa: DTZ011
+    today = date.today()
     ssn_last4 = _rng.randint(1000, 9999)
     account_last4 = _rng.randint(1000, 9999)
 
