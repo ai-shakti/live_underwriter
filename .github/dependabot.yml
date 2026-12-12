@@ -8,6 +8,10 @@ updates:
     directory: /frontend
     schedule: {interval: weekly}
     groups: {npm_and_yarn: {patterns: ["*"]}}
+    # Major bumps (React 19, TypeScript 7, Vite 8, ...) are done by hand, one at a time.
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule: {interval: weekly}
