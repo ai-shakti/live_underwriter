@@ -4,6 +4,7 @@ Endpoints (all but ``/api/health`` require an API key when ``API_KEYS`` is set):
     GET  /api/health                      — liveness + LLM mode (public, minimal)
     GET  /api/samples                     — curated demo applicants
     POST /api/underwrite                  — run the full underwriting graph
+    POST /api/claims                      — first notice of loss -> fast-track or human review
     POST /api/transcribe                  — speech-to-text for voice intake
     POST /api/documents/upload            — PDF -> text for document review
     GET  /api/reviews[/{id}]              — human-review queue
@@ -34,6 +35,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from live_underwriter import security
 from live_underwriter.audit import AuditLedger
+from live_underwriter.claims import compile_claims_graph
+from live_underwriter.claims.state import ClaimsState
 from live_underwriter.db import UnderwritingDB, seed_database
 from live_underwriter.graph import compile_graph
 from live_underwriter.llm import describe_llm, llm_mode
@@ -46,7 +49,7 @@ logger = get_logger(__name__)
 
 setup_logging()
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 MAX_TRANSCRIPT_CHARS = 10_000
 MAX_DOCUMENTS = 5
 MAX_DOC_CHARS = 100_000
@@ -149,6 +152,30 @@ class UnderwriteResponse(BaseModel):
     audit_trail: list[dict[str, Any]]
 
 
+class ClaimRequest(BaseModel):
+    """Request body for the claims endpoint."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    transcript: str = Field(max_length=MAX_TRANSCRIPT_CHARS)
+
+
+class ClaimResponse(BaseModel):
+    """Result of running a first notice of loss through the claims workflow."""
+
+    case_id: str = ""
+    stage: str
+    decision: str | None  # fast_track | human_review | None (stopped at the policy gate)
+    recommendation: str | None  # approve | investigate | deny | verify_policy
+    severity: str
+    risk_score: float
+    recommended_settlement: float | None
+    flags: list[str]
+    claim: dict[str, Any]
+    policy: dict[str, Any] | None
+    audit_trail: list[dict[str, Any]]
+
+
 class TranscribeResponse(BaseModel):
     """Response body for the transcribe endpoint."""
 
@@ -178,6 +205,7 @@ class ReviewResponse(BaseModel):
     status: str
     reviewer_note: str | None
     reviewed_by: str | None = None
+    kind: str = "underwriting"  # underwriting | claims
     created_at: str
     reviewed_at: str | None
 
@@ -220,6 +248,7 @@ def _to_review_response(row: dict[str, Any]) -> ReviewResponse:
         status=row["status"],
         reviewer_note=row.get("reviewer_note"),
         reviewed_by=row.get("reviewed_by"),
+        kind=row.get("kind") or "underwriting",
         created_at=row["created_at"],
         reviewed_at=row.get("reviewed_at"),
     )
@@ -377,6 +406,58 @@ def underwrite(req: UnderwriteRequest) -> UnderwriteResponse:
         rationale=risk.rationale if risk else "",
         flags=risk.flags if risk else [],
         applicant=applicant.model_dump() if applicant else {},
+        policy=policy.model_dump() if policy else None,
+        audit_trail=trail,
+    )
+
+
+@app.post("/api/claims", response_model=ClaimResponse, dependencies=_HEAVY)
+def process_claim(req: ClaimRequest) -> ClaimResponse:
+    """Run a first notice of loss through the claims workflow.
+
+    Small, clean, covered claims are fast-tracked; everything else (including every
+    recommended denial) goes to the human review queue. A claim is never auto-denied.
+    """
+    logger.info("api: claim received (%d chars)", len(req.transcript))
+    _ensure_seeded()
+    # LangGraph returns only the fields a node wrote (an early stop leaves some out),
+    # so validate into the model to get its defaults back.
+    result = ClaimsState.model_validate(compile_claims_graph().invoke(ClaimsState(transcript=req.transcript)))
+    claim, policy = result.claim, result.policy
+    trail = [e.model_dump() for e in result.audit_trail]
+    case_id = uuid.uuid4().hex
+    _persist_audit(case_id, trail)
+
+    if result.decision == "human_review":
+        db = UnderwritingDB()
+        try:
+            amount = f"${claim.claimed_amount:,.0f}" if claim.claimed_amount is not None else "unknown amount"
+            score = result.risk_score
+            db.create_review(
+                {
+                    "kind": "claims",
+                    "applicant_name": claim.full_name or "Unknown",
+                    "policy_number": policy.policy_number if policy else None,
+                    "risk_score": score,
+                    "risk_level": "high" if score >= 60 else "medium" if score >= 35 else "low",
+                    "ai_decision": "review",
+                    "rationale": f"Claim ({claim.loss_type}, {amount}): recommend {result.recommendation}",
+                    "flags": json.dumps(result.flags),
+                }
+            )
+        finally:
+            db.close()
+
+    return ClaimResponse(
+        case_id=case_id,
+        stage=result.stage,
+        decision=result.decision,
+        recommendation=result.recommendation,
+        severity=result.severity,
+        risk_score=result.risk_score,
+        recommended_settlement=result.recommended_settlement,
+        flags=result.flags,
+        claim=claim.model_dump(),
         policy=policy.model_dump() if policy else None,
         audit_trail=trail,
     )

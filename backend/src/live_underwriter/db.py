@@ -104,6 +104,8 @@ class UnderwritingDB:
         cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(reviews)")}
         if "reviewed_by" not in cols:
             self._conn.execute("ALTER TABLE reviews ADD COLUMN reviewed_by TEXT")
+        if "kind" not in cols:  # which workflow produced this review (underwriting | claims)
+            self._conn.execute("ALTER TABLE reviews ADD COLUMN kind TEXT NOT NULL DEFAULT 'underwriting'")
         self._conn.commit()
 
     # ---- policies ----
@@ -179,11 +181,11 @@ class UnderwritingDB:
         cur = self._conn.execute(
             """
             INSERT INTO reviews (applicant_name, policy_number, risk_score, risk_level,
-                                 ai_decision, rationale, flags)
+                                 ai_decision, rationale, flags, kind)
             VALUES (:applicant_name, :policy_number, :risk_score, :risk_level,
-                    :ai_decision, :rationale, :flags)
+                    :ai_decision, :rationale, :flags, :kind)
             """,
-            review,
+            {"kind": "underwriting", **review},
         )
         self._conn.commit()
         lastrowid = cur.lastrowid

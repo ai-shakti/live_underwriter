@@ -12,7 +12,7 @@ from typing import Any
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from live_underwriter.agents._helpers import append_audit
-from live_underwriter.llm import get_llm
+from live_underwriter.llm import LLMUnavailableError, get_llm, llm_mode
 from live_underwriter.logging_conf import get_logger
 from live_underwriter.state import UnderwritingState
 
@@ -57,8 +57,12 @@ def review_node(state: UnderwritingState) -> dict[str, Any]:
             **append_audit(state, "review", "no policy to reconcile", "warn", confidence=0.0),
         }
 
-    # Try LLM-powered review first
+    # Try LLM-powered review first. With a REMOTE model the prompt would contain the
+    # applicant's real name and DOB, and nickname matching needs real names, so remote
+    # mode uses the rule-based reconciliation below instead (privacy over nuance).
     try:
+        if llm_mode() == "remote":
+            raise LLMUnavailableError("review uses rules only with a remote LLM")
         llm = get_llm()
         prompt = _REVIEW_PROMPT.format(
             applicant_name=state.applicant.full_name or "Unknown",
@@ -100,6 +104,8 @@ def review_node(state: UnderwritingState) -> dict[str, Any]:
                 "stage": "review",
                 **append_audit(state, "review", f"{match_quality} match: {rationale}", confidence=confidence),
             }
+    except LLMUnavailableError:
+        logger.info("review: using rule-based reconciliation")
     except Exception as exc:  # noqa: BLE001 - any LLM failure falls back to rules
         logger.warning("review: LLM review failed, falling back to rule-based: %s", type(exc).__name__)
 

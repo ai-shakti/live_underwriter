@@ -33,6 +33,8 @@ from typing import Any
 from fastapi import HTTPException, Request
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from live_underwriter import pii
+
 logger = logging.getLogger(__name__)
 
 ROLES = ("analyst", "reviewer")
@@ -360,18 +362,8 @@ def safe_filename(name: str | None, default: str = "upload") -> str:
 # PII-masking log filter
 # --------------------------------------------------------------------------
 
-_PII_PATTERNS: list[tuple[re.Pattern[str], str]] = [
-    (re.compile(r"\b[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,4}\b"), "[email]"),
-    (re.compile(r"\b\d{3}-\d{2}-\d{4}\b"), "[ssn]"),
-    (re.compile(r"(?<![\w-])\+?\d[\d\s().-]{7,18}\d(?![\w-])"), "[phone]"),
-]
-
-
-def mask_pii(text: str) -> str:
-    """Mask emails, SSN-shaped and phone-shaped values in ``text``."""
-    for pattern, repl in _PII_PATTERNS:
-        text = pattern.sub(repl, text)
-    return text
+# Shared with the remote-LLM guard and redaction (see ``pii.py``).
+mask_pii = pii.mask_pii
 
 
 class PIIMaskingFilter(logging.Filter):

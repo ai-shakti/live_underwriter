@@ -52,6 +52,7 @@ export interface Review {
   status: "pending" | "approved" | "declined";
   reviewer_note: string | null;
   reviewed_by?: string | null;
+  kind?: "underwriting" | "claims";
   created_at: string;
   reviewed_at: string | null;
 }

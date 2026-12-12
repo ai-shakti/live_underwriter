@@ -8,9 +8,10 @@ and payment arrangement management.
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any
 
 from pydantic import BaseModel, Field
+
+from live_underwriter.state import AuditEntry
 
 
 class BorrowerInfo(BaseModel):
@@ -83,8 +84,10 @@ class CollectionsState(BaseModel):
     delinquency_stage: str = "current"  # current | 1-29 | 30-59 | 60-89 | 90+
     contact_history: list[ContactLogEntry] = Field(default_factory=list)
     hardship_flag: bool = False
-    compliance_flags: list[str] = Field(default_factory=list)
-    audit_trail: list[Any] = Field(default_factory=list)
+    compliance_flags: list[str] = Field(default_factory=list)  # every flag (block + info)
+    compliance_blocks: list[str] = Field(default_factory=list)  # flags that forbid contacting now
+    now_utc: str | None = None  # injected clock (ISO 8601); None = real time
+    audit_trail: list[AuditEntry] = Field(default_factory=list)
     review_required: bool = False
     review_decision: str | None = None
     reviewer_notes: str | None = None
